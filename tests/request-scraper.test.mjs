@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
-import { afterEach, beforeEach, test } from "node:test";
-import { handler } from "../netlify/functions/request-scraper.mjs";
+import { afterEach, test } from "node:test";
+import worker from "../workers/request-scraper.mjs";
 
-const endpoint = "https://site.example/.netlify/functions/request-scraper";
-const envKeys = ["SCRAPER_GITHUB_TOKEN", "TURNSTILE_SECRET_KEY", "TURNSTILE_SITE_KEY"];
-const originalEnv = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
+const endpoint = "https://scraper.example.workers.dev";
+const origin = "https://chizl33.github.io";
+const env = {
+  SCRAPER_GITHUB_TOKEN: "test-token",
+  TURNSTILE_SECRET_KEY: "test-secret",
+  TURNSTILE_SITE_KEY: "test-site-key",
+};
 const originalFetch = globalThis.fetch;
 
 function jsonResponse(body, status = 200) {
@@ -22,17 +26,7 @@ function noCooldown() {
   return new Response(null, { status: 404 });
 }
 
-beforeEach(() => {
-  process.env.SCRAPER_GITHUB_TOKEN = "test-token";
-  process.env.TURNSTILE_SECRET_KEY = "test-secret";
-  process.env.TURNSTILE_SITE_KEY = "test-site-key";
-});
-
 afterEach(() => {
-  for (const key of envKeys) {
-    if (originalEnv[key] === undefined) delete process.env[key];
-    else process.env[key] = originalEnv[key];
-  }
   globalThis.fetch = originalFetch;
 });
 
@@ -43,13 +37,23 @@ test("GET returns the public CAPTCHA key and global run availability", async () 
     throw new Error(`Unexpected request: ${url}`);
   };
 
-  const result = await handler(new Request(endpoint));
+  const request = new Request(endpoint, { headers: { origin } });
+  const result = await worker.fetch(request, env);
   const body = await result.json();
 
   assert.equal(result.status, 200);
   assert.equal(body.siteKey, "test-site-key");
   assert.equal(body.activeRun, false);
   assert.equal(body.cooldownUntil, null);
+  assert.equal(result.headers.get("access-control-allow-origin"), origin);
+});
+
+test("OPTIONS allows the dashboard origin to make a POST request", async () => {
+  const request = new Request(endpoint, { method: "OPTIONS", headers: { origin } });
+  const result = await worker.fetch(request, env);
+
+  assert.equal(result.status, 204);
+  assert.equal(result.headers.get("access-control-allow-methods"), "GET, POST, OPTIONS");
 });
 
 test("POST verifies CAPTCHA and dispatches the workflow on main", async () => {
@@ -62,7 +66,7 @@ test("POST verifies CAPTCHA and dispatches the workflow on main", async () => {
       const body = new URLSearchParams(options.body);
       assert.equal(body.get("secret"), "test-secret");
       assert.equal(body.get("response"), "valid-captcha");
-      return jsonResponse({ success: true, hostname: "site.example" });
+      return jsonResponse({ success: true, hostname: "chizl33.github.io" });
     }
     if (requestUrl.endsWith("/dispatches")) {
       dispatches += 1;
@@ -75,10 +79,10 @@ test("POST verifies CAPTCHA and dispatches the workflow on main", async () => {
 
   const request = new Request(endpoint, {
     method: "POST",
-    headers: { origin: "https://site.example", "content-type": "application/json" },
+    headers: { origin, "content-type": "application/json" },
     body: JSON.stringify({ turnstileToken: "valid-captcha" }),
   });
-  const result = await handler(request, { ip: "192.0.2.1" });
+  const result = await worker.fetch(request, env, { ip: "192.0.2.1" });
   const body = await result.json();
 
   assert.equal(result.status, 202);
@@ -95,7 +99,7 @@ test("POST refuses requests during the global 30-day cooldown", async () => {
     const requestUrl = String(url);
     if (requestUrl.includes("/contents/")) {
       return jsonResponse({
-        content: Buffer.from(JSON.stringify(cooldown)).toString("base64"),
+        content: btoa(JSON.stringify(cooldown)),
       });
     }
     if (requestUrl.includes("/runs?")) return githubRuns();
@@ -105,10 +109,10 @@ test("POST refuses requests during the global 30-day cooldown", async () => {
 
   const request = new Request(endpoint, {
     method: "POST",
-    headers: { origin: "https://site.example", "content-type": "application/json" },
+    headers: { origin, "content-type": "application/json" },
     body: JSON.stringify({ turnstileToken: "valid-captcha" }),
   });
-  const result = await handler(request);
+  const result = await worker.fetch(request, env);
   const body = await result.json();
 
   assert.equal(result.status, 429);
@@ -116,7 +120,7 @@ test("POST refuses requests during the global 30-day cooldown", async () => {
   assert.equal(captchaVerified, false);
 });
 
-test("POST rejects cross-origin requests", async () => {
+test("Requests from other origins are rejected", async () => {
   let githubCalled = false;
   globalThis.fetch = async () => {
     githubCalled = true;
@@ -124,11 +128,9 @@ test("POST rejects cross-origin requests", async () => {
   };
 
   const request = new Request(endpoint, {
-    method: "POST",
-    headers: { origin: "https://attacker.example", "content-type": "application/json" },
-    body: JSON.stringify({ turnstileToken: "valid-captcha" }),
+    headers: { origin: "https://attacker.example" },
   });
-  const result = await handler(request);
+  const result = await worker.fetch(request, env);
 
   assert.equal(result.status, 403);
   assert.equal(githubCalled, false);

@@ -1,0 +1,4 @@
+name = "chez-games-scraper"
+main = "workers/request-scraper.mjs"
+compatibility_date = "2026-12-11"
+workers_dev = true
