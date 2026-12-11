@@ -82,11 +82,8 @@ async function manualRunState(token) {
 }
 
 async function verifyTurnstile(token, secret, remoteIp) {
-  const body = new URLSearchParams({
-    secret,
-    response: token,
-    remoteip: remoteIp || "",
-  });
+  const body = new URLSearchParams({ secret, response: token });
+  if (remoteIp) body.set("remoteip", remoteIp);
   const result = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
