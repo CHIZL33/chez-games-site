@@ -1,0 +1,39 @@
+name: Update demolition permits
+
+on:
+  schedule:
+    - cron: "0 16 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install scraper dependencies
+        run: python -m pip install -r scripts/requirements.txt
+
+      - name: Fetch permit activity
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+        run: python scripts/fetch_demos.py
+
+      - name: Commit and push updated permit data
+        run: |
+          if ! git diff --quiet -- bots/data/permits.json; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add bots/data/permits.json
+            git commit -m "Update demolition permit data"
+            git push
+          fi
