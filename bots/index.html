@@ -99,6 +99,7 @@ footer{padding:18px 0 28px;color:var(--muted);font-size:.8rem}
   <section class="results" id="results" aria-label="Recent demolition permits"></section>
 </main>
 <footer><div class="wrap">Records are compiled from public sources and may be incomplete or delayed. Confirm details with the issuing agency. There is no general 30-day vacancy rule that grants entry: <a href="https://leginfo.legislature.ca.gov/faces/codes_displaySection.xhtml?sectionNum=602.&amp;lawCode=PEN" target="_blank" rel="noopener noreferrer">California Penal Code §602</a> addresses trespass, including entering or occupying structures without consent. Vacancy, abandonment, or permit age does not grant access. Explore only with explicit permission and where access is lawful. Safety labels only reflect terms found in the records; they are not inspections or safety guarantees.</div></footer>
+<script src="/bots/scraper-config.js"></script>
 <script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>
 <script>
 (() => {
@@ -111,7 +112,7 @@ footer{padding:18px 0 28px;color:var(--muted);font-size:.8rem}
   const scraperButton = document.getElementById("run-scraper");
   const scraperStatus = document.getElementById("run-status");
   const captchaContainer = document.getElementById("run-captcha");
-  const scraperEndpoint = "/.netlify/functions/request-scraper";
+  const scraperEndpoint = window.SCRAPER_WORKER_URL;
   let permits = [];
   let activeCity = "All";
   let turnstileSiteKey = "";
@@ -144,6 +145,7 @@ footer{padding:18px 0 28px;color:var(--muted);font-size:.8rem}
 
   async function checkScraperAvailability() {
     try {
+      if (!scraperEndpoint) throw new Error("Manual scraper endpoint is not configured yet.");
       const response = await fetch(scraperEndpoint, {cache:"no-store"});
       const state = await response.json();
       if (!response.ok) throw new Error(state.error || `Request failed (${response.status})`);
