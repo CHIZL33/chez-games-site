@@ -382,8 +382,8 @@ def main() -> int:
             new_permits.append(permit)
 
     if successful_sources == 0:
-        LOG.error("No automated permit sources could be updated; leaving existing data unchanged")
-        return 1
+        LOG.warning("No automated permit sources could be updated; leaving existing data unchanged")
+        return 0
 
     all_permits = sorted(by_key.values(), key=date_sort_key, reverse=True)
     result = {
