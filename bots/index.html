@@ -20,6 +20,10 @@ h1{max-width:760px;margin-bottom:10px;font-size:clamp(2rem,7vw,3.35rem);line-hei
 .intro{max-width:680px;margin:0;color:#d0d4ce}
 main{padding:26px 0 64px}
 .toolbar{display:grid;gap:14px;padding:18px;background:var(--card);border:1px solid var(--line);border-radius:16px}
+.run-control{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;margin-bottom:14px;padding:16px 18px;background:var(--card);border:1px solid var(--line);border-radius:12px}
+.run-control p{margin:0;color:var(--muted);font-size:.88rem}
+.run-button{display:inline-flex;justify-content:center;align-items:center;min-height:44px;padding:9px 14px;border:0;border-radius:8px;background:var(--accent);color:#fff;text-decoration:none;font:inherit;font-weight:700}
+.run-button:hover{background:#842e21}
 .search-label{display:block;margin-bottom:6px;font-size:.84rem;font-weight:700}
 .search{width:100%;min-height:48px;padding:10px 13px;border:1px solid #c9cbc3;border-radius:9px;background:#fff;color:var(--ink);font:inherit}
 .filters{display:flex;gap:8px;overflow-x:auto;padding:2px 2px 4px;scrollbar-width:thin}
@@ -52,7 +56,7 @@ main{padding:26px 0 64px}
 .empty strong{display:block;margin-bottom:5px;color:var(--ink)}
 footer{padding:18px 0 28px;color:var(--muted);font-size:.8rem}
 @media(min-width:680px){header{padding:44px 0 48px}.toolbar{padding:20px 22px}.permit{padding:22px 24px}.permit h2{font-size:1.28rem}}
-@media(prefers-reduced-motion:no-preference){.chip,.map-link{transition:background .15s ease,color .15s ease}}
+@media(prefers-reduced-motion:no-preference){.chip,.map-link,.run-button{transition:background .15s ease,color .15s ease}}
 </style>
 </head>
 <body>
@@ -64,6 +68,10 @@ footer{padding:18px 0 28px;color:var(--muted);font-size:.8rem}
   </div>
 </header>
 <main class="wrap">
+  <section class="run-control" aria-label="Update permit data">
+    <p>Request a scraper run (available once every 30 days globally; GitHub sign-in with repository access required).</p>
+    <a class="run-button" href="https://github.com/CHIZL33/chez-games-site/actions/workflows/update-demos.yml" target="_blank" rel="noopener noreferrer">Run scraper</a>
+  </section>
   <section class="toolbar" aria-label="Filter permits">
     <div>
       <label class="search-label" for="search">Search permits</label>
@@ -74,7 +82,7 @@ footer{padding:18px 0 28px;color:var(--muted);font-size:.8rem}
   <details class="coverage">
     <summary>Source coverage and official portals</summary>
     <ul>
-      <li>Automated monthly reports: <a href="https://www.hesperiaca.gov/1518/Permit-Center" target="_blank" rel="noopener noreferrer">Hesperia</a>, <a href="https://www.victorvilleca.gov/Government/City-Departments/Building/Building-Permit-Activity-Records-Search" target="_blank" rel="noopener noreferrer">Victorville</a>, and <a href="https://www.barstowca.org/departments/community-development-department/building-safety/monthly-building-reports" target="_blank" rel="noopener noreferrer">Barstow</a>.</li>
+      <li>Automated monthly reports: <a href="https://www.hesperiaca.gov/1518/Permit-Center" target="_blank" rel="noopener noreferrer">Hesperia</a>, <a href="https://www.victorvilleca.gov/Government/City-Departments/Building/Building-Monthly-Issued-Permit-Reports" target="_blank" rel="noopener noreferrer">Victorville</a>, and <a href="https://www.barstowca.org/departments/community-development-department/building-safety/monthly-building-reports" target="_blank" rel="noopener noreferrer">Barstow</a>.</li>
       <li>Portal-only for now: <a href="https://adelantoca.gov/services/building_safety/index.php" target="_blank" rel="noopener noreferrer">Adelanto</a>, <a href="https://applevalley.org/business/permit-center/" target="_blank" rel="noopener noreferrer">Apple Valley</a>, and <a href="https://ezop.sbcounty.gov/" target="_blank" rel="noopener noreferrer">San Bernardino County EZOP</a> (Oak Hills, Phelan, and Lucerne Valley). These agencies do not currently have an automated public report feed configured here.</li>
     </ul>
   </details>

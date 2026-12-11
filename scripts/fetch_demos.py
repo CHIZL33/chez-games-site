@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import csv
 import json
 import io
 import logging
@@ -26,7 +27,7 @@ DATA_FILE = ROOT / "bots" / "data" / "permits.json"
 HESPERIA_PERMIT_CENTER = "https://www.hesperiaca.gov/1518/Permit-Center"
 VICTORVILLE_REPORTS = (
     "https://www.victorvilleca.gov/Government/City-Departments/Building/"
-    "Building-Permit-Activity-Records-Search"
+    "Building-Monthly-Issued-Permit-Reports"
 )
 BARSTOW_REPORTS = (
     "https://www.barstowca.org/departments/community-development-department/"
@@ -122,7 +123,7 @@ class LinkParser(HTMLParser):
             self._current = None
 
 
-def pdf_candidates(page_url: str, html: str) -> list[dict[str, str]]:
+def report_candidates(page_url: str, html: str) -> list[dict[str, str]]:
     parser = LinkParser()
     parser.feed(html)
     candidates = []
@@ -130,9 +131,11 @@ def pdf_candidates(page_url: str, html: str) -> list[dict[str, str]]:
     for link in parser.links:
         url = urljoin(page_url, link["href"])
         label = f"{link['text']} {url}"
-        if urlparse(url).path.lower().endswith(".pdf") and re.search(
-            r"permit|activity|monthly|report", label, re.I
-        ):
+        path = urlparse(url).path.lower()
+        is_report = re.search(r"permit|activity|monthly|report", label, re.I)
+        is_supported_file = path.endswith((".pdf", ".csv"))
+        is_document_center_file = "/documentcenter/view/" in path
+        if is_report and (is_supported_file or is_document_center_file):
             if url not in seen:
                 candidates.append({"url": url, "label": link["text"].strip() or url})
                 seen.add(url)
@@ -140,10 +143,44 @@ def pdf_candidates(page_url: str, html: str) -> list[dict[str, str]]:
 
 
 def report_sort_key(link: dict[str, str]) -> tuple[int, str]:
-    date_match = DATE_PATTERN.search(link["label"] + " " + link["url"])
+    report_name = link["label"] + " " + link["url"]
+    date_match = DATE_PATTERN.search(report_name)
     if not date_match:
-        year_month = re.search(r"\b(20\d{2})[-_ ]?(0[1-9]|1[0-2])\b", link["label"] + " " + link["url"])
-        return (int(year_month.group(1) + year_month.group(2)) if year_month else 0, link["url"])
+        year_month = re.search(r"\b(20\d{2})[-_ ]?(0[1-9]|1[0-2])\b", report_name)
+        if year_month:
+            return (int(year_month.group(1) + year_month.group(2)), link["url"])
+        named_month = re.search(
+            r"\b(january|february|march|april|may|june|july|august|"
+            r"september|october|november|december|jan|feb|mar|apr|jun|"
+            r"jul|aug|sep|oct|nov|dec)[-_ ]+(20\d{2})\b",
+            report_name,
+            re.I,
+        )
+        if named_month:
+            month_name = named_month.group(1).lower()
+            month = next(
+                index
+                for index, name in enumerate(
+                    (
+                        "january",
+                        "february",
+                        "march",
+                        "april",
+                        "may",
+                        "june",
+                        "july",
+                        "august",
+                        "september",
+                        "october",
+                        "november",
+                        "december",
+                    ),
+                    1,
+                )
+                if name.startswith(month_name)
+            )
+            return (int(named_month.group(2) + f"{month:02}"), link["url"])
+        return (0, link["url"])
     if date_match.group(4):
         return (int(date_match.group(4) + date_match.group(5).zfill(2)), link["url"])
     year = int(date_match.group(3))
@@ -267,34 +304,65 @@ def parse_pdf(pdf_bytes: bytes, city: str, source_url: str) -> list[dict[str, st
     return permits
 
 
-def scrape_pdf_reports(city: str, page_url: str) -> list[dict[str, str]]:
+def parse_csv(csv_bytes: bytes, city: str, source_url: str) -> list[dict[str, str]]:
+    text = csv_bytes.decode("utf-8-sig")
+    rows = csv.reader(io.StringIO(text))
+    headers = next(rows, None)
+    if not headers:
+        return []
+    columns = header_indices(headers)
+    if "address" not in columns:
+        raise ValueError("CSV report does not contain a recognized address column")
+    permits: list[dict[str, str]] = []
+    for row in rows:
+        cells = [cell.strip() for cell in row]
+        if not any(cells):
+            continue
+        permit = make_permit(" | ".join(cells), city, source_url, columns, cells)
+        if permit:
+            permits.append(permit)
+    return permits
+
+
+def scrape_reports(city: str, page_url: str) -> list[dict[str, str]]:
     response = request_get(page_url)
     if response is None:
         raise SourceUnavailable(f"Could not fetch report page {page_url}")
-    links = pdf_candidates(page_url, response.text)
+    links = report_candidates(page_url, response.text)
     if not links:
-        raise SourceUnavailable(f"No permit activity PDF links found on {page_url}")
+        raise SourceUnavailable(f"No permit activity report links found on {page_url}")
     permits: list[dict[str, str]] = []
-    downloaded_reports = 0
+    parsed_reports = 0
     for link in links:
         pdf_response = request_get(link["url"])
         if pdf_response is None:
             continue
-        downloaded_reports += 1
         try:
-            permits.extend(parse_pdf(pdf_response.content, city, link["url"]))
+            if urlparse(link["url"]).path.lower().endswith(".csv"):
+                report_permits = parse_csv(pdf_response.content, city, link["url"])
+            elif pdf_response.content.startswith(b"%PDF"):
+                report_permits = parse_pdf(pdf_response.content, city, link["url"])
+            else:
+                LOG.warning("Report link did not return a PDF or CSV: %s", link["url"])
+                continue
+            parsed_reports += 1
+            permits.extend(report_permits)
         except Exception as exc:
             LOG.warning("Could not parse report %s: %s", link["url"], exc)
-    if downloaded_reports == 0:
-        raise SourceUnavailable(f"Could not download any report PDFs from {page_url}")
+    if parsed_reports == 0:
+        raise SourceUnavailable(f"Could not download or parse any permit reports from {page_url}")
     return permits
 
 
-# Monthly-report sources use the shared PDF adapter. Portal-only sources are listed
+# Report sources use shared PDF/CSV adapters. Portal-only sources are listed
 # with their official entry point and can be enabled when a public records feed is available.
 SOURCES: list[dict[str, Any]] = [
     {"name": "Hesperia", "city": "Hesperia", "report_page": HESPERIA_PERMIT_CENTER},
-    {"name": "Victorville", "city": "Victorville", "report_page": VICTORVILLE_REPORTS},
+    {
+        "name": "Victorville",
+        "city": "Victorville",
+        "report_page": VICTORVILLE_REPORTS,
+    },
     {"name": "Barstow", "city": "Barstow", "report_page": BARSTOW_REPORTS},
     {
         "name": "Adelanto",
@@ -365,7 +433,7 @@ def main() -> int:
             )
             continue
         try:
-            fetched = scrape_pdf_reports(source["city"], source["report_page"])
+            fetched = scrape_reports(source["city"], source["report_page"])
             successful_sources += 1
         except SourceUnavailable as exc:
             LOG.error("%s: %s", source["name"], exc)
