@@ -8,6 +8,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: permit-scraper
+  cancel-in-progress: false
+
 jobs:
   update:
     runs-on: ubuntu-latest
@@ -15,25 +19,86 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
+      - name: Check global manual-run cooldown
+        id: cooldown
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          from datetime import datetime, timedelta, timezone
+          from pathlib import Path
+
+          state_file = Path("bots/data/manual-scraper-cooldown.json")
+          now = datetime.now(timezone.utc)
+          last_run = None
+
+          if state_file.exists():
+              state = json.loads(state_file.read_text(encoding="utf-8"))
+              value = state.get("last_manual_run") if isinstance(state, dict) else None
+              if value is not None:
+                  last_run = datetime.fromisoformat(value.replace("Z", "+00:00"))
+                  if last_run.tzinfo is None:
+                      raise ValueError("Cooldown timestamp must include a timezone")
+                  last_run = last_run.astimezone(timezone.utc)
+
+          allowed = last_run is None or now >= last_run + timedelta(days=30)
+          if allowed:
+              print("No successful manual scraper run in the last 30 days.")
+          else:
+              unlocks_at = last_run + timedelta(days=30)
+              print(f"Manual scraper cooldown is active until {unlocks_at.isoformat()}.")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"allowed={str(allowed).lower()}\n")
+          PY
+
       - name: Set up Python
+        if: steps.cooldown.outputs.allowed != 'false'
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
 
       - name: Install scraper dependencies
+        if: steps.cooldown.outputs.allowed != 'false'
         run: python -m pip install -r scripts/requirements.txt
 
       - name: Fetch permit activity
+        if: steps.cooldown.outputs.allowed != 'false'
         env:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
         run: python scripts/fetch_demos.py
 
       - name: Commit and push updated permit data
+        if: steps.cooldown.outputs.allowed != 'false'
         run: |
           if ! git diff --quiet -- bots/data/permits.json; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git add bots/data/permits.json
+          fi
+
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            python - <<'PY'
+          import json
+          from datetime import datetime, timezone
+          from pathlib import Path
+
+          path = Path("bots/data/manual-scraper-cooldown.json")
+          path.write_text(
+              json.dumps(
+                  {"last_manual_run": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")},
+                  indent=2,
+              ) + "\n",
+              encoding="utf-8",
+          )
+          PY
+            git add bots/data/manual-scraper-cooldown.json
+          fi
+
+          if ! git diff --cached --quiet; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git commit -m "Update demolition permit data"
             git push
           fi
