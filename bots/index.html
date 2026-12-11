@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Recent building demolition permits and notices in California's High Desert.">
+<meta name="theme-color" content="#f5f4ef">
+<title>High Desert Demolition Permits</title>
+<style>
+:root{color-scheme:light;--paper:#f5f4ef;--card:#fff;--ink:#20221f;--muted:#696d66;--line:#e4e3dc;--accent:#a43d2d;--accent-soft:#f7e9e5;--green:#46654b;--green-soft:#edf3ed;font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font-size:16px;line-height:1.55}
+a{color:inherit}
+a:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid #d88a32;outline-offset:3px}
+.wrap{width:min(100% - 32px,960px);margin:0 auto}
+header{background:#242824;color:#fff;padding:30px 0 34px}
+.eyebrow{margin:0 0 8px;color:#edb879;font-size:.76rem;font-weight:700;letter-spacing:.13em;text-transform:uppercase}
+h1,h2,h3,p{margin-top:0}
+h1{max-width:760px;margin-bottom:10px;font-size:clamp(2rem,7vw,3.35rem);line-height:1.08;letter-spacing:-.045em}
+.intro{max-width:680px;margin:0;color:#d0d4ce}
+main{padding:26px 0 64px}
+.toolbar{display:grid;gap:14px;padding:18px;background:var(--card);border:1px solid var(--line);border-radius:16px}
+.search-label{display:block;margin-bottom:6px;font-size:.84rem;font-weight:700}
+.search{width:100%;min-height:48px;padding:10px 13px;border:1px solid #c9cbc3;border-radius:9px;background:#fff;color:var(--ink);font:inherit}
+.filters{display:flex;gap:8px;overflow-x:auto;padding:2px 2px 4px;scrollbar-width:thin}
+.chip{flex:none;padding:8px 13px;border:1px solid #d6d7d0;border-radius:999px;background:#fff;color:#44483f;font:inherit;font-size:.88rem;font-weight:600;cursor:pointer}
+.chip[aria-pressed=true]{border-color:#242824;background:#242824;color:#fff}
+.coverage{margin-top:16px;padding:14px 18px;background:var(--card);border:1px solid var(--line);border-radius:12px}
+.coverage summary{font-weight:700;cursor:pointer}
+.coverage ul{display:grid;gap:8px;margin:12px 0 0;padding-left:20px;color:var(--muted);font-size:.88rem}
+.coverage a{color:var(--accent);font-weight:650}
+.summary{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:23px 2px 12px;color:var(--muted);font-size:.88rem}
+.summary p{margin:0}
+.results{display:grid;gap:12px}
+.permit{padding:20px;background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:0 2px 8px rgb(24 27 22 / 3%)}
+.permit-top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.permit h2{margin:0;font-size:1.17rem;line-height:1.3}
+.city{flex:none;padding:4px 9px;border-radius:999px;background:var(--green-soft);color:var(--green);font-size:.76rem;font-weight:700}
+.permit-meta{display:flex;gap:8px;flex-wrap:wrap;margin:13px 0 9px}
+.tag{padding:4px 8px;border-radius:6px;background:#f0f0eb;color:#454941;font-size:.79rem;font-weight:650}
+.record-safety{padding:4px 8px;border-radius:6px;font-size:.79rem;font-weight:700}
+.record-safety.hazard{background:#f8e5e1;color:#8f2f24}
+.record-safety.unknown{background:#fbf0d7;color:#755414}
+.permit-description{margin:0 0 14px;color:#53574f;overflow-wrap:anywhere}
+.permit-footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap;border-top:1px solid #efeee9;padding-top:13px}
+.permit-date{margin-right:auto;color:var(--muted);font-size:.84rem}
+.source{font-size:.86rem;font-weight:650;color:var(--accent)}
+.map-link{display:inline-flex;justify-content:center;align-items:center;min-height:42px;padding:8px 12px;border-radius:8px;background:var(--accent);color:#fff;text-decoration:none;font-size:.86rem;font-weight:700}
+.map-link:hover{background:#842e21}
+.street-view-link{font-size:.86rem;font-weight:650;color:var(--accent)}
+.empty{padding:36px 20px;text-align:center;background:var(--card);border:1px dashed #c9cbc3;border-radius:14px;color:var(--muted)}
+.empty strong{display:block;margin-bottom:5px;color:var(--ink)}
+footer{padding:18px 0 28px;color:var(--muted);font-size:.8rem}
+@media(min-width:680px){header{padding:44px 0 48px}.toolbar{padding:20px 22px}.permit{padding:22px 24px}.permit h2{font-size:1.28rem}}
+@media(prefers-reduced-motion:no-preference){.chip,.map-link{transition:background .15s ease,color .15s ease}}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <p class="eyebrow">High Desert · San Bernardino County</p>
+    <h1>Demolition permits &amp; notices</h1>
+    <p class="intro">A public-records dashboard for recent building demolition activity around the High Desert. Check the linked source for official details. A demolition permit does not mean a property is vacant or open to the public; never enter private property without permission.</p>
+  </div>
+</header>
+<main class="wrap">
+  <section class="toolbar" aria-label="Filter permits">
+    <div>
+      <label class="search-label" for="search">Search permits</label>
+      <input class="search" id="search" type="search" placeholder="Search address, permit number, or description" autocomplete="off">
+    </div>
+    <div class="filters" id="filters" role="group" aria-label="Filter by city"></div>
+  </section>
+  <details class="coverage">
+    <summary>Source coverage and official portals</summary>
+    <ul>
+      <li>Automated monthly reports: <a href="https://www.hesperiaca.gov/1518/Permit-Center" target="_blank" rel="noopener noreferrer">Hesperia</a>, <a href="https://www.victorvilleca.gov/Government/City-Departments/Building/Building-Permit-Activity-Records-Search" target="_blank" rel="noopener noreferrer">Victorville</a>, and <a href="https://www.barstowca.org/departments/community-development-department/building-safety/monthly-building-reports" target="_blank" rel="noopener noreferrer">Barstow</a>.</li>
+      <li>Portal-only for now: <a href="https://adelantoca.gov/services/building_safety/index.php" target="_blank" rel="noopener noreferrer">Adelanto</a>, <a href="https://applevalley.org/business/permit-center/" target="_blank" rel="noopener noreferrer">Apple Valley</a>, and <a href="https://ezop.sbcounty.gov/" target="_blank" rel="noopener noreferrer">San Bernardino County EZOP</a> (Oak Hills, Phelan, and Lucerne Valley). These agencies do not currently have an automated public report feed configured here.</li>
+    </ul>
+  </details>
+  <div class="summary" aria-live="polite">
+    <p id="result-count">Loading permits…</p>
+    <p id="updated">Last updated: —</p>
+  </div>
+  <section class="results" id="results" aria-label="Recent demolition permits"></section>
+</main>
+<footer><div class="wrap">Records are compiled from public sources and may be incomplete or delayed. Confirm details with the issuing agency. There is no general 30-day vacancy rule that grants entry: <a href="https://leginfo.legislature.ca.gov/faces/codes_displaySection.xhtml?sectionNum=602.&amp;lawCode=PEN" target="_blank" rel="noopener noreferrer">California Penal Code §602</a> addresses trespass, including entering or occupying structures without consent. Vacancy, abandonment, or permit age does not grant access. Explore only with explicit permission and where access is lawful. Safety labels only reflect terms found in the records; they are not inspections or safety guarantees.</div></footer>
+<script>
+(() => {
+  const cityNames = ["Hesperia", "Adelanto", "Apple Valley", "Victorville", "Oak Hills", "Phelan", "Lucerne Valley", "Barstow", "San Bernardino County"];
+  const filters = document.getElementById("filters");
+  const results = document.getElementById("results");
+  const search = document.getElementById("search");
+  const count = document.getElementById("result-count");
+  const updated = document.getElementById("updated");
+  let permits = [];
+  let activeCity = "All";
+
+  function makeFilter(label) {
+    const button = document.createElement("button");
+    button.className = "chip";
+    button.type = "button";
+    button.textContent = label;
+    button.setAttribute("aria-pressed", String(activeCity === label));
+    button.addEventListener("click", () => {
+      activeCity = label;
+      filters.querySelectorAll("button").forEach((chip) => chip.setAttribute("aria-pressed", String(chip.textContent === label)));
+      render();
+    });
+    filters.append(button);
+  }
+
+  function textElement(tag, className, value) {
+    const element = document.createElement(tag);
+    if (className) element.className = className;
+    element.textContent = value || "";
+    return element;
+  }
+
+  function safetyStatus(permit) {
+    const record = [permit.permit_type, permit.description].join(" ");
+    const hazardTerms = /\b(?:ASBESTOS|LEAD[- ]BASED|LEAD PAINT|HAZARDOUS|HAZMAT|CONDEMNED|UNSAFE|COLLAPSE[D]?|STRUCTURAL DAMAGE|FIRE[- ]DAMAGED|UNSTABLE)\b/i;
+    if (hazardTerms.test(record)) {
+      return {
+        className: "record-safety hazard",
+        label: "Hazard mentioned in record",
+        title: "A hazard term appears in the permit record; this is not an on-site assessment.",
+      };
+    }
+    return {
+      className: "record-safety unknown",
+      label: "Safety and access unverified",
+      title: "No specific hazard term was found; this does not establish that the site is safe or open to the public.",
+    };
+  }
+
+  function render() {
+    const query = search.value.trim().toLocaleLowerCase();
+    const visible = permits.filter((permit) => {
+      const cityMatches = activeCity === "All" || permit.city === activeCity;
+      const text = [permit.address, permit.site_name, permit.city, permit.permit_number, permit.permit_type, permit.description].join(" ").toLocaleLowerCase();
+      return cityMatches && text.includes(query);
+    });
+    results.replaceChildren();
+    count.textContent = `${visible.length} ${visible.length === 1 ? "permit" : "permits"}`;
+    if (!visible.length) {
+      const empty = document.createElement("div");
+      empty.className = "empty";
+      empty.append(textElement("strong", "", permits.length ? "No matching permits" : "No permits have been published yet"));
+      empty.append(document.createTextNode(permits.length ? "Try another city or search term." : "Check back after public records are added."));
+      results.append(empty);
+      return;
+    }
+
+    visible.forEach((permit) => {
+      const card = document.createElement("article");
+      card.className = "permit";
+      const top = document.createElement("div");
+      top.className = "permit-top";
+      top.append(textElement("h2", "", permit.address || permit.site_name || "Address not listed"));
+      top.append(textElement("span", "city", permit.city || "Unknown city"));
+      card.append(top);
+
+      const meta = document.createElement("div");
+      meta.className = "permit-meta";
+      if (permit.permit_number) meta.append(textElement("span", "tag", `Permit ${permit.permit_number}`));
+      if (permit.permit_type) meta.append(textElement("span", "tag", permit.permit_type));
+      const status = safetyStatus(permit);
+      const safety = textElement("span", status.className, status.label);
+      safety.title = status.title;
+      meta.append(safety);
+      card.append(meta);
+      if (permit.description) card.append(textElement("p", "permit-description", permit.description));
+
+      const footer = document.createElement("div");
+      footer.className = "permit-footer";
+      footer.append(textElement("time", "permit-date", permit.date ? new Date(`${permit.date}T00:00:00`).toLocaleDateString(undefined, {year:"numeric",month:"short",day:"numeric"}) : "Date not listed"));
+      if (permit.source_url) {
+        const source = document.createElement("a");
+        source.className = "source";
+        source.href = permit.source_url;
+        source.target = "_blank";
+        source.rel = "noopener noreferrer";
+        source.textContent = "Official source ↗";
+        footer.append(source);
+      }
+      const map = document.createElement("a");
+      map.className = "map-link";
+      map.href = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([permit.address, permit.city, "CA"].filter(Boolean).join(", "))}`;
+      map.target = "_blank";
+      map.rel = "noopener noreferrer";
+      map.textContent = "Open in Google Maps";
+      map.setAttribute("aria-label", `Open ${permit.address || permit.site_name || "permit location"} in Google Maps`);
+      footer.append(map);
+      const streetView = document.createElement("a");
+      streetView.className = "street-view-link";
+      streetView.href = map.href;
+      streetView.target = "_blank";
+      streetView.rel = "noopener noreferrer";
+      streetView.textContent = "Street View if available";
+      streetView.title = "Opens this address in Google Maps; choose Street View if Google has imagery for the location.";
+      footer.append(streetView);
+      card.append(footer);
+      results.append(card);
+    });
+  }
+
+  ["All", ...cityNames].forEach(makeFilter);
+  search.addEventListener("input", render);
+
+  fetch("/bots/data/permits.json", {cache:"no-store"})
+    .then((response) => {
+      if (!response.ok) throw new Error(`Permit data request failed (${response.status})`);
+      return response.json();
+    })
+    .then((data) => {
+      permits = Array.isArray(data.permits) ? data.permits : [];
+      if (data.last_updated) {
+        const date = new Date(data.last_updated);
+        updated.textContent = `Last updated: ${Number.isNaN(date.getTime()) ? data.last_updated : date.toLocaleString()}`;
+      }
+      render();
+    })
+    .catch((error) => {
+      count.textContent = "Permit data unavailable";
+      results.replaceChildren(textElement("div", "empty", "Could not load permit data. Please try again later."));
+      console.error(error);
+    });
+})();
+</script>
+</body>
+</html>
