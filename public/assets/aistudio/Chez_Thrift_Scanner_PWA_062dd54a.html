@@ -1,0 +1,1495 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Chez Thrift Scanner — Resale Collective</title>
+
+  <!-- Full iOS & Android Home Screen PWA Meta Tags -->
+  <meta name="theme-color" content="#090A0C" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="ChezScan" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="application-name" content="Chez Thrift Scanner" />
+
+  <!-- Inline Web App Manifest (Data URI for single-file PWA support) -->
+  <link rel="manifest" href='data:application/manifest+json,{"name":"Chez Thrift Scanner","short_name":"ChezScan","description":"In-store thrift verdict, multi-marketplace sold comps, and vault tracker by Chez Games.","start_url":".","display":"standalone","orientation":"portrait","background_color":"#090A0C","theme_color":"#090A0C","icons":[{"src":"data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 192 192%27%3E%3Crect width=%27192%27 height=%27192%27 fill=%27%23090A0C%27/%3E%3Cpath d=%27M36 68V36h32M124 36h32v32M156 124v32h-32M68 156H36v-32%27 stroke=%27%23FF5A1F%27 stroke-width=%2710%27 fill=%27none%27 stroke-linecap=%27square%27/%3E%3Crect x=%2766%27 y=%2766%27 width=%2760%27 height=%2760%27 stroke=%27%23F2F1ED%27 stroke-width=%276%27 fill=%27none%27/%3E%3Cline x1=%2766%27 y1=%2796%27 x2=%27126%27 y2=%2796%27 stroke=%27%23FF5A1F%27 stroke-width=%274%27/%3E%3C/svg%3E","sizes":"192x192","type":"image/svg+xml"}]}' />
+
+  <!-- Apple Touch Icon -->
+  <link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 180 180'%3E%3Crect width='180' height='180' fill='%23090A0C'/%3E%3Cpath d='M32 62V32h30M118 32h30v30M148 118v30h-30M62 148H32v-30' stroke='%23FF5A1F' stroke-width='10' fill='none'/%3E%3Crect x='62' y='62' width='56' height='56' stroke='%23F2F1ED' stroke-width='6' fill='none'/%3E%3Cline x1='62' y1='90' x2='118' y2='90' stroke='%23FF5A1F' stroke-width='4'/%3E%3C/svg%3E" />
+
+  <!-- Typography: Space Grotesk (UI/headers) + JetBrains Mono (tabular telemetry/pricing) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            obsidian: '#090A0C',
+            graphite: '#111316',
+            panel: '#15181C',
+            hairline: '#242830',
+            bone: '#F2F1ED',
+            steel: '#8B919C',
+            signal: '#FF5A1F',
+            mint: '#2BD468',
+            amber: '#EAB308',
+            crimson: '#EF4444'
+          },
+          fontFamily: {
+            sans: ['"Space Grotesk"', 'system-ui', 'sans-serif'],
+            mono: ['"JetBrains Mono"', 'monospace']
+          }
+        }
+      }
+    };
+  </script>
+
+  <style>
+    * {
+      -webkit-tap-highlight-color: transparent;
+      box-sizing: border-box;
+    }
+
+    html, body {
+      background-color: #060708;
+      color: #F2F1ED;
+      font-family: 'Space Grotesk', system-ui, sans-serif;
+      margin: 0;
+      padding: 0;
+      overscroll-behavior-y: none;
+      height: 100%;
+    }
+
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Fine hardware reticle grid */
+    .reticle-grid {
+      background-image:
+        linear-gradient(to right, rgba(36, 40, 48, 0.35) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(36, 40, 48, 0.35) 1px, transparent 1px);
+      background-size: 20px 20px;
+    }
+
+    /* Animated scan bar */
+    @keyframes scanSweep {
+      0% { transform: translateY(0%); opacity: 0; }
+      15% { opacity: 1; }
+      85% { opacity: 1; }
+      100% { transform: translateY(100%); opacity: 0; }
+    }
+    .scan-bar {
+      animation: scanSweep 1.25s linear infinite;
+    }
+
+    /* Safe-area padding for notched devices in standalone PWA mode */
+    .safe-top {
+      padding-top: max(env(safe-area-inset-top), 12px);
+    }
+    .safe-bottom {
+      padding-bottom: max(env(safe-area-inset-bottom), 10px);
+    }
+
+    /* Clean thin scrollbars */
+    ::-webkit-scrollbar {
+      width: 4px;
+      height: 4px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #090A0C;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #242830;
+    }
+
+    /* Hide scrollbar for horizontal preset/filter strips */
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+
+    button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+      outline: 1px solid #FF5A1F;
+      outline-offset: 1px;
+    }
+  </style>
+</head>
+<body class="bg-[#060708] text-bone antialiased selection:bg-signal selection:text-obsidian">
+
+  <!-- Mobile-first centered hardware shell -->
+  <div class="min-h-screen w-full flex justify-center bg-[#060708]">
+    <div id="app-shell" class="w-full max-w-[440px] min-h-screen bg-obsidian border-x border-hairline flex flex-col relative">
+
+      <!-- TOP HEADER -->
+      <header class="sticky top-0 z-30 bg-obsidian/95 backdrop-blur-sm border-b border-hairline px-4 py-2.5 safe-top flex items-center justify-between">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <svg class="w-6 h-6 shrink-0" viewBox="0 0 24 24" fill="none">
+            <path d="M3 8V3h5M16 3h5v5M21 16v5h-5M8 21H3v-5" stroke="#FF5A1F" stroke-width="2" stroke-linecap="square"/>
+            <rect x="8" y="8" width="8" height="8" stroke="#F2F1ED" stroke-width="1.5"/>
+            <line x1="8" y1="12" x2="16" y2="12" stroke="#FF5A1F" stroke-width="1.5"/>
+          </svg>
+          <div class="min-w-0">
+            <div class="flex items-center gap-1.5">
+              <h1 class="text-[14px] font-bold tracking-tight uppercase leading-none truncate">Chez Thrift Scanner</h1>
+              <span class="font-mono text-[9px] px-1 py-0.5 border border-hairline text-steel uppercase shrink-0">v2.0</span>
+            </div>
+            <p class="font-mono text-[9px] text-steel mt-0.5 tracking-wider uppercase truncate">CHEZ GAMES // COLLECTIVE COMP ENGINE</p>
+          </div>
+        </div>
+        <button id="open-install-sheet-btn" type="button" class="font-mono text-[10px] uppercase tracking-wider px-2.5 py-1.5 border border-hairline text-bone hover:border-signal hover:text-signal transition-colors shrink-0">
+          + App
+        </button>
+      </header>
+
+      <!-- MAIN SCROLLABLE AREA -->
+      <main class="flex-1 overflow-y-auto pb-24">
+
+        <!-- ================================================================
+             TAB 1: SCAN (LIVE IN-STORE VERDICT MODE)
+             ================================================================ -->
+        <section id="view-scan" class="p-3.5 space-y-3.5">
+
+          <!-- Quick Presets Bar -->
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between">
+              <span class="font-mono text-[9px] uppercase tracking-widest text-steel">Instant Test Presets</span>
+              <span class="font-mono text-[9px] uppercase text-signal">Demo Data</span>
+            </div>
+            <div id="preset-strip" class="flex gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+              <!-- Populated by JS -->
+            </div>
+          </div>
+
+          <!-- Hidden Native Camera / File Inputs -->
+          <input type="file" id="file-front" accept="image/*" capture="environment" class="hidden" />
+          <input type="file" id="file-tag" accept="image/*" capture="environment" class="hidden" />
+          <input type="file" id="file-detail" accept="image/*" capture="environment" class="hidden" />
+
+          <!-- Leica-Style Primary Viewfinder -->
+          <div class="relative border border-hairline bg-graphite reticle-grid aspect-[16/10] w-full overflow-hidden flex items-center justify-center">
+            <!-- Corner Brackets -->
+            <div class="absolute top-2 left-2 w-4 h-4 border-t-2 border-l-2 border-signal pointer-events-none z-10"></div>
+            <div class="absolute top-2 right-2 w-4 h-4 border-t-2 border-r-2 border-signal pointer-events-none z-10"></div>
+            <div class="absolute bottom-2 left-2 w-4 h-4 border-b-2 border-l-2 border-signal pointer-events-none z-10"></div>
+            <div class="absolute bottom-2 right-2 w-4 h-4 border-b-2 border-r-2 border-signal pointer-events-none z-10"></div>
+
+            <!-- Crosshair -->
+            <div class="pointer-events-none absolute inset-0 flex items-center justify-center opacity-40 z-10">
+              <div class="w-8 h-px bg-bone"></div>
+              <div class="h-8 w-px bg-bone absolute"></div>
+            </div>
+
+            <!-- Active Scan Beam -->
+            <div id="scan-beam" class="hidden absolute inset-0 pointer-events-none z-20 overflow-hidden">
+              <div class="scan-bar w-full h-0.5 bg-signal shadow-[0_0_10px_#FF5A1F]"></div>
+            </div>
+
+            <!-- Captured Photo -->
+            <img id="vf-img" src="" alt="Captured item" class="hidden w-full h-full object-cover" />
+
+            <!-- Empty Placeholder -->
+            <div id="vf-empty" class="text-center px-5 z-10">
+              <p class="font-mono text-[10px] uppercase tracking-widest text-steel">Active Item: <span id="vf-item-hint" class="text-bone">Ready</span></p>
+              <p class="text-xs text-steel mt-1">Tap a slot below to capture with camera, or pick a preset above to test live comps.</p>
+            </div>
+
+            <!-- Bottom HUD Telemetry Bar -->
+            <div class="absolute bottom-1.5 left-2.5 right-2.5 z-10 flex items-center justify-between bg-obsidian/90 border border-hairline px-2 py-0.5 font-mono text-[9px] uppercase text-steel">
+              <span id="hud-mode">TAG: ON</span>
+              <span id="hud-slots">SHOTS: 0/3</span>
+            </div>
+          </div>
+
+          <!-- 3-Slot Photo Intake Matrix + Missing Tag Toggle -->
+          <div class="space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="font-mono text-[10px] uppercase tracking-wider text-steel">3-Slot Intake</span>
+              <button id="no-tag-toggle" type="button" class="flex items-center gap-1.5 font-mono text-[9px] uppercase tracking-wider px-2 py-1 border border-hairline text-steel hover:border-signal transition-colors">
+                <span id="no-tag-indicator" class="w-2 h-2 border border-steel inline-block"></span>
+                No Tag / Missing Label
+              </button>
+            </div>
+
+            <div class="grid grid-cols-3 gap-1.5">
+              <button type="button" data-slot="front" class="intake-slot border border-hairline bg-graphite p-2 text-left h-[72px] flex flex-col justify-between relative overflow-hidden hover:border-bone transition-colors">
+                <img id="thumb-front" class="hidden absolute inset-0 w-full h-full object-cover opacity-35" alt="" />
+                <div class="relative z-10 flex justify-between items-center w-full">
+                  <span class="font-mono text-[9px] text-signal font-bold">01</span>
+                  <span id="st-front" class="font-mono text-[9px] text-steel">EMPTY</span>
+                </div>
+                <div class="relative z-10">
+                  <p class="text-[11px] font-semibold leading-none">Front</p>
+                  <p class="font-mono text-[8px] text-steel mt-0.5 uppercase">Full item</p>
+                </div>
+              </button>
+
+              <button type="button" id="slot-tag-btn" data-slot="tag" class="intake-slot border border-hairline bg-graphite p-2 text-left h-[72px] flex flex-col justify-between relative overflow-hidden hover:border-bone transition-colors">
+                <img id="thumb-tag" class="hidden absolute inset-0 w-full h-full object-cover opacity-35" alt="" />
+                <div class="relative z-10 flex justify-between items-center w-full">
+                  <span class="font-mono text-[9px] text-signal font-bold">02</span>
+                  <span id="st-tag" class="font-mono text-[9px] text-steel">EMPTY</span>
+                </div>
+                <div class="relative z-10">
+                  <p class="text-[11px] font-semibold leading-none">Brand / Tag</p>
+                  <p id="sub-tag-cue" class="font-mono text-[8px] text-steel mt-0.5 uppercase">RN# / Care</p>
+                </div>
+              </button>
+
+              <button type="button" data-slot="detail" class="intake-slot border border-hairline bg-graphite p-2 text-left h-[72px] flex flex-col justify-between relative overflow-hidden hover:border-bone transition-colors">
+                <img id="thumb-detail" class="hidden absolute inset-0 w-full h-full object-cover opacity-35" alt="" />
+                <div class="relative z-10 flex justify-between items-center w-full">
+                  <span class="font-mono text-[9px] text-signal font-bold">03</span>
+                  <span id="st-detail" class="font-mono text-[9px] text-steel">EMPTY</span>
+                </div>
+                <div class="relative z-10">
+                  <p class="text-[11px] font-semibold leading-none">Hardware</p>
+                  <p class="font-mono text-[8px] text-steel mt-0.5 uppercase">Flaw / Zip</p>
+                </div>
+              </button>
+            </div>
+          </div>
+
+          <!-- Rack Price + Run Scan Row -->
+          <div class="grid grid-cols-[120px_1fr] gap-2">
+            <div class="border border-hairline bg-graphite px-2.5 py-1.5 flex flex-col justify-center">
+              <label for="rack-price-input" class="font-mono text-[8px] uppercase text-steel tracking-wider">Rack Price ($)</label>
+              <input id="rack-price-input" type="number" step="0.01" min="0" value="14.99" class="w-full bg-transparent font-mono text-sm font-bold text-bone tabular-nums focus:outline-none mt-0.5" />
+            </div>
+            <button id="scan-cta-btn" type="button" class="bg-signal text-obsidian font-mono font-bold text-xs uppercase tracking-widest py-3 px-4 hover:bg-[#ff6d38] active:scale-[0.99] transition-all flex items-center justify-center gap-2">
+              <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                <path d="M4 7V4h3M17 4h3v3M20 17v3h-3M7 20H4v-3"/>
+                <line x1="3" y1="12" x2="21" y2="12"/>
+              </svg>
+              Run Verdict
+            </button>
+          </div>
+
+          <!-- LIVE VERDICT CARD -->
+          <div id="verdict-card" class="border border-hairline bg-graphite divide-y divide-hairline">
+
+            <!-- Header Stamp + Resale Score -->
+            <div class="p-3.5 flex items-start justify-between gap-3">
+              <div class="min-w-0">
+                <div class="flex items-center gap-2">
+                  <span id="v-code" class="font-mono text-[9px] text-steel uppercase">#CHZ-4091</span>
+                  <span id="v-category" class="font-mono text-[9px] text-steel border border-hairline px-1 uppercase">Outerwear</span>
+                </div>
+                <h2 id="v-title" class="text-[15px] font-bold leading-snug mt-1">Vintage Carhartt Detroit Jacket</h2>
+                <p id="v-era" class="font-mono text-[10px] text-steel mt-0.5">J97 Moss / Blanket Lined · Est. 1990s–2000s</p>
+              </div>
+              <div class="text-right shrink-0">
+                <div id="v-stamp" class="font-mono text-xs font-bold uppercase px-2.5 py-1 border-2 tracking-widest text-mint border-mint">
+                  BUY
+                </div>
+                <p class="font-mono text-[9px] text-steel mt-1 tabular-nums">SCORE <span id="v-score" class="text-bone font-bold">91</span>/100</p>
+              </div>
+            </div>
+
+            <!-- 3-Column Tabular Telemetry -->
+            <div class="grid grid-cols-3 divide-x divide-hairline">
+              <div class="p-2.5">
+                <p class="font-mono text-[8px] uppercase text-steel tracking-wider">Median Sold</p>
+                <p id="v-median" class="font-mono text-base font-bold tabular-nums text-bone mt-0.5">$185.00</p>
+                <p id="v-range" class="font-mono text-[8px] text-steel tabular-nums mt-0.5">$140–$235</p>
+              </div>
+              <div class="p-2.5">
+                <p class="font-mono text-[8px] uppercase text-steel tracking-wider">Max to Pay</p>
+                <p id="v-maxpay" class="font-mono text-base font-bold tabular-nums text-signal mt-0.5">$62.00</p>
+                <p class="font-mono text-[8px] text-steel mt-0.5">Target 2.5x+</p>
+              </div>
+              <div class="p-2.5">
+                <p class="font-mono text-[8px] uppercase text-steel tracking-wider">Sell-Through</p>
+                <p id="v-str" class="font-mono text-base font-bold tabular-nums text-mint mt-0.5">78%</p>
+                <p id="v-str-raw" class="font-mono text-[8px] text-steel tabular-nums mt-0.5">42S / 12A</p>
+              </div>
+            </div>
+
+            <!-- Sell-Through Rate (STR) Visual Meter -->
+            <div class="px-3.5 py-2.5 bg-panel">
+              <div class="flex items-center justify-between font-mono text-[9px] uppercase mb-1">
+                <span class="text-steel">STR = Sold ÷ (Sold + Active)</span>
+                <span id="v-str-label" class="text-mint font-semibold">HIGH DEMAND</span>
+              </div>
+              <div class="w-full h-1.5 bg-obsidian border border-hairline overflow-hidden">
+                <div id="v-str-bar" class="h-full bg-mint transition-all duration-300" style="width: 78%;"></div>
+              </div>
+              <!-- STR Trap Warning Badge (Shown when STR < 40%) -->
+              <div id="str-trap-warning" class="hidden mt-2 border border-crimson/60 bg-crimson/10 px-2.5 py-1.5 flex items-start gap-2">
+                <span class="font-mono text-[9px] font-bold text-crimson uppercase shrink-0">[TRAP]</span>
+                <p class="font-mono text-[9px] text-bone/90 leading-snug">
+                  Low sell-through (&lt;40%). Typical resale averages ~45% (books ~38%). High asking prices can hide slow-moving stock—cap your buy cost.
+                </p>
+              </div>
+            </div>
+
+            <!-- Inspection Cues (Adapts when No Tag / Missing Label is toggled) -->
+            <div class="p-3.5 space-y-1.5">
+              <div class="flex items-center justify-between">
+                <span class="font-mono text-[10px] uppercase tracking-wider text-steel">Field Checkpoints</span>
+                <span id="v-tag-badge" class="font-mono text-[9px] uppercase text-steel">STANDARD CHECK</span>
+              </div>
+              <ul id="v-cues" class="space-y-1 font-mono text-[10px] text-bone/90"></ul>
+            </div>
+
+            <!-- Action Row -->
+            <div class="p-3 grid grid-cols-3 gap-1.5">
+              <button id="save-to-vault-btn" type="button" class="bg-bone text-obsidian font-mono font-bold text-[10px] uppercase tracking-wider py-2.5 hover:bg-white transition-colors">
+                + Vault
+              </button>
+              <button id="copy-draft-btn" type="button" class="border border-hairline bg-obsidian text-bone font-mono text-[10px] uppercase tracking-wider py-2.5 hover:border-signal hover:text-signal transition-colors">
+                Copy Draft
+              </button>
+              <button id="jump-comps-btn" type="button" class="border border-hairline bg-obsidian text-signal font-mono text-[10px] uppercase tracking-wider py-2.5 hover:border-signal transition-colors">
+                Comps →
+              </button>
+            </div>
+          </div>
+
+          <p class="font-mono text-[9px] text-steel text-center leading-relaxed px-2">
+            Demo appraisal data only. Always verify stitching, serial/RN#, and live sold comps before purchasing.
+          </p>
+        </section>
+
+        <!-- ================================================================
+             TAB 2: COMPS (MULTI-MARKETPLACE SOLD COLLECTIVE)
+             ================================================================ -->
+        <section id="view-comps" class="hidden p-3.5 space-y-3.5">
+
+          <!-- Active Item Summary Bar -->
+          <div class="border border-hairline bg-graphite p-3 flex items-center justify-between gap-2">
+            <div class="min-w-0">
+              <p class="font-mono text-[9px] text-steel uppercase">Sold Comps Collective</p>
+              <h2 id="comps-item-title" class="text-sm font-bold truncate">Vintage Carhartt Detroit Jacket</h2>
+            </div>
+            <div class="text-right shrink-0">
+              <p id="comps-median-display" class="font-mono text-sm font-bold text-signal tabular-nums">$185.00</p>
+              <p id="comps-count-display" class="font-mono text-[9px] text-steel uppercase tabular-nums">6 SALES</p>
+            </div>
+          </div>
+
+          <!-- Marketplace Filter Pills -->
+          <div id="mp-filter-bar" class="flex gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+            <!-- Populated by JS -->
+          </div>
+
+          <!-- Outlier Filter Toggle -->
+          <div class="border border-hairline bg-panel px-3 py-2 flex items-center justify-between gap-2">
+            <div>
+              <p class="font-mono text-[10px] text-bone uppercase font-semibold">Strip Damaged / Parts-Only</p>
+              <p class="font-mono text-[9px] text-steel">Recalculates median sold price & profit live</p>
+            </div>
+            <button id="outlier-toggle-btn" type="button" role="switch" aria-checked="true" class="w-10 h-5 border border-signal bg-signal/20 relative transition-colors shrink-0">
+              <span id="outlier-knob" class="absolute top-0.5 left-[20px] w-3.5 h-3.5 bg-signal transition-all"></span>
+            </button>
+          </div>
+
+          <!-- One-Tap Pre-Filled Deep Links -->
+          <div class="space-y-1.5">
+            <span class="font-mono text-[9px] uppercase tracking-widest text-steel">One-Tap Live Search Links</span>
+            <div id="deep-links-grid" class="grid grid-cols-2 gap-1.5">
+              <!-- Populated by JS -->
+            </div>
+          </div>
+
+          <!-- Individual Sold Receipt Cards -->
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between">
+              <span class="font-mono text-[9px] uppercase tracking-widest text-steel">Verified Sold Receipts</span>
+              <span class="font-mono text-[9px] text-steel uppercase">Sorted: Recent</span>
+            </div>
+            <div id="receipts-list" class="space-y-2">
+              <!-- Populated by JS -->
+            </div>
+          </div>
+        </section>
+
+        <!-- ================================================================
+             TAB 3: VAULT (PERSISTENT CLOSET / INVENTORY TRACKER)
+             ================================================================ -->
+        <section id="view-vault" class="hidden p-3.5 space-y-3.5">
+
+          <!-- Running Totals Header -->
+          <div class="border border-hairline bg-graphite grid grid-cols-3 divide-x divide-hairline">
+            <div class="p-2.5">
+              <p class="font-mono text-[8px] uppercase text-steel">Invested</p>
+              <p id="vault-total-invested" class="font-mono text-sm font-bold tabular-nums text-bone mt-0.5">$0.00</p>
+            </div>
+            <div class="p-2.5">
+              <p class="font-mono text-[8px] uppercase text-steel">Est. Value</p>
+              <p id="vault-total-value" class="font-mono text-sm font-bold tabular-nums text-signal mt-0.5">$0.00</p>
+            </div>
+            <div class="p-2.5">
+              <p class="font-mono text-[8px] uppercase text-steel">True Trip ROI</p>
+              <p id="vault-total-realized" class="font-mono text-sm font-bold tabular-nums text-mint mt-0.5">$0.00</p>
+            </div>
+          </div>
+
+          <!-- Store Tag & Trip Gas/Mileage Cost Row -->
+          <div class="border border-hairline bg-panel p-2.5 grid grid-cols-[1fr_115px] gap-2">
+            <div>
+              <label for="vault-default-store" class="font-mono text-[8px] uppercase text-steel tracking-wider block">Default Store for Next Save</label>
+              <select id="vault-default-store" class="w-full bg-obsidian border border-hairline font-mono text-[10px] text-bone px-2 py-1.5 mt-1 focus:outline-none">
+                <option value="Goodwill">Goodwill</option>
+                <option value="Savers">Savers</option>
+                <option value="Estate Sale">Estate Sale</option>
+                <option value="Garage Sale">Garage Sale</option>
+                <option value="Flea Market">Flea Market</option>
+                <option value="Other">Other</option>
+              </select>
+            </div>
+            <div>
+              <label for="vault-gas-input" class="font-mono text-[8px] uppercase text-steel tracking-wider block">Trip Gas / Mi ($)</label>
+              <input id="vault-gas-input" type="number" step="0.50" min="0" value="0.00" class="w-full bg-obsidian border border-hairline font-mono text-[10px] text-bone px-2 py-1.5 mt-1 tabular-nums focus:outline-none" />
+            </div>
+          </div>
+
+          <!-- Vault Controls -->
+          <div class="flex items-center justify-between gap-2">
+            <span id="vault-count-label" class="font-mono text-[10px] uppercase text-steel tabular-nums">0 ITEMS STORED</span>
+            <div class="flex gap-1.5">
+              <button id="export-csv-btn" type="button" class="font-mono text-[10px] uppercase px-2.5 py-1.5 border border-hairline text-bone hover:border-signal hover:text-signal transition-colors">
+                Export CSV
+              </button>
+              <button id="vault-clear-all-btn" type="button" class="font-mono text-[10px] uppercase px-2.5 py-1.5 border border-hairline text-steel hover:border-crimson hover:text-crimson transition-colors">
+                Clear
+              </button>
+            </div>
+          </div>
+
+          <!-- Vault Items List -->
+          <div id="vault-list" class="space-y-2.5">
+            <!-- Populated by JS -->
+          </div>
+        </section>
+
+        <!-- ================================================================
+             TAB 4: APP (HOME SCREEN INSTALL + BACKEND API BLUEPRINT)
+             ================================================================ -->
+        <section id="view-app" class="hidden p-3.5 space-y-3.5">
+
+          <div class="border-b border-hairline pb-2">
+            <h2 class="text-sm font-bold uppercase tracking-tight">Home Screen PWA Setup</h2>
+            <p class="font-mono text-[10px] text-steel uppercase">Full-screen mobile app for Chez Games</p>
+          </div>
+
+          <!-- One-Tap Android / Desktop Install -->
+          <div class="border border-hairline bg-graphite p-3.5 space-y-2.5">
+            <div class="flex items-center justify-between">
+              <span class="font-mono text-[10px] uppercase text-signal font-semibold">Android / Chrome</span>
+              <span id="pwa-state-tag" class="font-mono text-[9px] text-steel uppercase">READY</span>
+            </div>
+            <p class="text-xs text-steel leading-relaxed">Install directly to your Home Screen for standalone launching without browser chrome.</p>
+            <button id="pwa-install-btn" type="button" class="w-full bg-signal text-obsidian font-mono font-bold text-xs uppercase py-2.5 tracking-wider hover:bg-[#ff6d38] transition-colors">
+              Install ChezScan PWA
+            </button>
+          </div>
+
+          <!-- iOS Safari Steps -->
+          <div class="border border-hairline bg-graphite p-3.5 space-y-2">
+            <span class="font-mono text-[10px] uppercase text-bone font-semibold block">iPhone / iPad (Safari)</span>
+            <ol class="space-y-1.5 font-mono text-[11px] text-steel list-decimal list-inside leading-relaxed">
+              <li>Open this HTTPS URL in <span class="text-bone">Safari</span>.</li>
+              <li>Tap the <span class="text-bone">Share</span> icon in the bottom bar.</li>
+              <li>Tap <span class="text-bone">Add to Home Screen</span>.</li>
+              <li>Keep title <span class="text-signal">ChezScan</span> and tap <span class="text-bone">Add</span>.</li>
+            </ol>
+          </div>
+
+          <!-- Serverless Backend Architecture Snippet -->
+          <div class="border border-hairline bg-graphite p-3.5 space-y-2.5">
+            <div class="flex items-center justify-between">
+              <div>
+                <span class="font-mono text-[10px] uppercase text-bone font-semibold block">Live Backend Endpoint</span>
+                <span id="api-status-badge" class="font-mono text-[9px] text-steel">MODE: DEMO FALLBACK</span>
+              </div>
+              <button id="api-mode-toggle" type="button" role="switch" aria-checked="false" class="w-10 h-5 border border-hairline bg-obsidian relative transition-colors shrink-0">
+                <span id="api-mode-knob" class="absolute top-0.5 left-0.5 w-3.5 h-3.5 bg-steel transition-all"></span>
+              </button>
+            </div>
+            <div>
+              <label for="api-endpoint-input" class="font-mono text-[8px] uppercase text-steel tracking-wider block">POST Endpoint URL</label>
+              <input id="api-endpoint-input" type="text" value="/api/comps" class="w-full bg-obsidian border border-hairline font-mono text-[10px] text-bone px-2.5 py-1.5 mt-1 focus:outline-none" />
+            </div>
+            <p class="text-[11px] text-steel leading-relaxed">When enabled, scans POST <code class="font-mono text-[10px] text-bone">{ query, noTag, category }</code> to your edge route and gracefully fall back to the built-in dataset if offline or not deployed.</p>
+            <div class="flex items-center justify-end">
+              <button id="copy-worker-btn" type="button" class="font-mono text-[9px] uppercase px-2 py-1 border border-hairline text-signal hover:border-signal">
+                Copy Code
+              </button>
+            </div>
+            <pre id="worker-code-block" class="bg-obsidian border border-hairline p-2.5 font-mono text-[9px] text-bone/90 overflow-x-auto leading-relaxed"><code>// api/comps.js — Vercel Edge or Cloudflare Worker
+export default async function handler(req, res) {
+  const { q } = req.query;
+  if (!q) return res.status(400).json({ error: "Missing ?q=" });
+
+  // 1. eBay Browse API (Active supply) + Partner/Scraper (Sold)
+  const ebayToken = process.env.EBAY_OAUTH_TOKEN;
+  const activeRes = await fetch(
+    `https://api.ebay.com/buy/browse/v1/item_summary/search?q=${encodeURIComponent(q)}&limit=12`,
+    { headers: { Authorization: `Bearer ${ebayToken}` } }
+  );
+  const activeData = await activeRes.json();
+
+  // 2. PriceCharting API (for Chez Games / retro consoles)
+  const pcKey = process.env.PRICECHARTING_KEY;
+  const pcRes = await fetch(
+    `https://www.pricecharting.com/api/products?t=${pcKey}&q=${encodeURIComponent(q)}`
+  );
+  const pcData = await pcRes.json();
+
+  return res.status(200).json({
+    query: q,
+    ebayActiveCount: activeData.total || 0,
+    priceCharting: pcData.products?.slice(0, 5) || []
+  });
+}</code></pre>
+          </div>
+        </section>
+
+      </main>
+
+      <!-- BOTTOM NAVIGATION (4 CRISP TABS) -->
+      <nav class="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[440px] bg-obsidian border-t border-hairline z-40 safe-bottom">
+        <div class="grid grid-cols-4">
+          <button type="button" data-tab="scan" class="tab-btn py-2.5 flex flex-col items-center justify-center gap-1 text-signal border-t-2 border-signal">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4"/>
+              <line x1="7" y1="12" x2="17" y2="12"/>
+            </svg>
+            <span class="font-mono text-[9px] uppercase tracking-wider">Scan</span>
+          </button>
+
+          <button type="button" data-tab="comps" class="tab-btn py-2.5 flex flex-col items-center justify-center gap-1 text-steel border-t-2 border-transparent hover:text-bone">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="4" y1="20" x2="20" y2="20"/>
+              <rect x="6" y="10" width="3" height="7"/>
+              <rect x="10.5" y="6" width="3" height="11"/>
+              <rect x="15" y="12" width="3" height="5"/>
+            </svg>
+            <span class="font-mono text-[9px] uppercase tracking-wider">Comps</span>
+          </button>
+
+          <button type="button" data-tab="vault" class="tab-btn py-2.5 flex flex-col items-center justify-center gap-1 text-steel border-t-2 border-transparent hover:text-bone">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="3" y="4" width="18" height="16"/>
+              <line x1="3" y1="10" x2="21" y2="10"/>
+              <line x1="10" y1="14" x2="14" y2="14"/>
+            </svg>
+            <span class="font-mono text-[9px] uppercase tracking-wider">Vault</span>
+          </button>
+
+          <button type="button" data-tab="app" class="tab-btn py-2.5 flex flex-col items-center justify-center gap-1 text-steel border-t-2 border-transparent hover:text-bone">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="6" y="2" width="12" height="20"/>
+              <line x1="10" y1="18" x2="14" y2="18"/>
+            </svg>
+            <span class="font-mono text-[9px] uppercase tracking-wider">App</span>
+          </button>
+        </div>
+      </nav>
+
+      <!-- INTERACTIVE ADD TO HOME SCREEN MODAL SHEET -->
+      <div id="install-sheet" class="hidden fixed inset-0 z-50 flex items-end justify-center bg-black/75">
+        <div class="w-full max-w-[440px] bg-graphite border-t border-x border-hairline p-4 safe-bottom space-y-3">
+          <div class="flex items-center justify-between border-b border-hairline pb-2">
+            <div>
+              <p class="font-mono text-[10px] text-signal uppercase tracking-wider">Install Web App</p>
+              <h3 class="text-sm font-bold">Add ChezScan to Home Screen</h3>
+            </div>
+            <button id="close-install-sheet-btn" type="button" class="font-mono text-xs px-2 py-1 border border-hairline text-steel hover:text-bone">✕</button>
+          </div>
+          <p class="font-mono text-[11px] text-steel leading-relaxed">
+            Run <span class="text-bone">Chez Thrift Scanner</span> full-screen like a native iOS/Android app with persistent local Vault storage.
+          </p>
+          <div class="border border-hairline bg-obsidian p-3 font-mono text-[10px] text-steel space-y-1">
+            <p><span class="text-bone">iOS Safari:</span> Tap Share → Add to Home Screen</p>
+            <p><span class="text-bone">Android Chrome:</span> Tap Menu → Install App</p>
+          </div>
+          <button id="sheet-install-now-btn" type="button" class="w-full bg-signal text-obsidian font-mono font-bold text-xs uppercase py-2.5 tracking-wider hover:bg-[#ff6d38]">
+            Trigger Native Install
+          </button>
+        </div>
+      </div>
+
+      <!-- TOAST NOTIFICATION (No alert() used) -->
+      <div id="toast" class="hidden fixed top-14 left-1/2 -translate-x-1/2 z-50 bg-bone text-obsidian font-mono text-[10px] font-bold uppercase tracking-wider px-3 py-2 border border-obsidian shadow-lg whitespace-nowrap">
+        OK
+      </div>
+
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const VAULT_KEY = 'chez_thrift_scanner_vault_v2';
+
+      // Platform fee rates for live net payout calculation
+      const PLATFORM_FEES = {
+        eBay: 0.1325,
+        Depop: 0.10,
+        Mercari: 0.10,
+        Poshmark: 0.20,
+        Grailed: 0.09
+      };
+
+      // Realistic preset dataset modeled on real thrift categories
+      const PRESETS = [
+        {
+          id: 'carhartt',
+          shortLabel: 'Carhartt J97',
+          title: 'Vintage Carhartt Detroit Jacket',
+          query: 'Carhartt J97 Detroit Jacket Moss',
+          category: 'Outerwear',
+          era: 'J97 Moss / Blanket Lined · Est. 1990s–2000s',
+          code: 'CHZ-4091',
+          defaultRack: 18.00,
+          soldCount: 42,
+          activeCount: 12,
+          cuesTagged: [
+            'Verify leatherette square patch & YKK brass zipper pull.',
+            'Check inside neck tag for RN# 14806 & "Made in USA" / Mexico stamp.',
+            'Distressed fades increase value; torn cuffs subtract ~$25.'
+          ],
+          cuesTagless: [
+            'Missing neck tag reduces buyer trust by ~30%—shoot zipper & pocket rivets.',
+            'Check lower inside hip seam for surviving care label or stamp.',
+            'Measure pit-to-pit and back length carefully for listing.'
+          ],
+          comps: [
+            { platform: 'eBay', title: 'Carhartt J97 Moss Detroit Jacket XL Faded', condition: 'Pre-Owned', date: '2d ago', price: 215.00, ship: 14.00, outlier: false },
+            { platform: 'Depop', title: 'Vintage 90s Carhartt Detroit Blanket Lined', condition: 'Good Fade', date: '4d ago', price: 195.00, ship: 10.00, outlier: false },
+            { platform: 'Grailed', title: 'Carhartt J97 Work Jacket Distressed L', condition: 'Used', date: '6d ago', price: 235.00, ship: 15.00, outlier: false },
+            { platform: 'Poshmark', title: 'Carhartt Canvas Detroit Jacket Green M', condition: 'Good', date: '1w ago', price: 165.00, ship: 7.97, outlier: false },
+            { platform: 'Mercari', title: 'Carhartt Detroit Jacket Heavy Stains L', condition: 'Poor', date: '9d ago', price: 68.00, ship: 12.00, outlier: true },
+            { platform: 'eBay', title: 'Carhartt J97 MOS Workwear Jacket L', condition: 'Pre-Owned', date: '12d ago', price: 185.00, ship: 12.50, outlier: false }
+          ]
+        },
+        {
+          id: 'n64',
+          shortLabel: 'N64 Atomic',
+          title: 'Nintendo 64 Controller Atomic Purple',
+          query: 'Nintendo 64 OEM Controller Atomic Purple',
+          category: 'Games',
+          era: 'OEM NUS-005 · Translucent Purple · 1998',
+          code: 'CHZ-7712',
+          defaultRack: 9.99,
+          soldCount: 68,
+          activeCount: 29,
+          cuesTagged: [
+            'Check front Nintendo embossed logo (missing on cheap repros).',
+            'Thumbstick test: crisp bounce-back to center with minimal droop.',
+            'Verify clean screw posts and intact expansion port pins.'
+          ],
+          cuesTagless: [
+            'Back barcode sticker missing—verify molded "Nintendo" text on rear shell.',
+            'Inspect cord strain relief for fraying or aftermarket splices.',
+            'Confirm tight stick bowl; loose stick cuts value by ~40%.'
+          ],
+          comps: [
+            { platform: 'eBay', title: 'OEM N64 Atomic Purple Controller Tight Stick', condition: 'Tested', date: '1d ago', price: 38.00, ship: 5.50, outlier: false },
+            { platform: 'Mercari', title: 'Nintendo 64 Genuine Atomic Purple Pad', condition: 'Good', date: '3d ago', price: 32.00, ship: 4.99, outlier: false },
+            { platform: 'eBay', title: 'N64 Atomic Purple Loose Stick Parts Only', condition: 'Parts Only', date: '5d ago', price: 11.50, ship: 5.00, outlier: true },
+            { platform: 'Depop', title: 'Retro 90s N64 Clear Purple Controller', condition: 'Used', date: '6d ago', price: 35.00, ship: 6.00, outlier: false },
+            { platform: 'eBay', title: 'Genuine Nintendo 64 Controller Tested 9/10', condition: 'Excellent', date: '8d ago', price: 44.00, ship: 5.95, outlier: false },
+            { platform: 'Poshmark', title: 'Vintage Nintendo 64 Controller Purple', condition: 'Good', date: '11d ago', price: 34.00, ship: 7.97, outlier: false }
+          ]
+        },
+        {
+          id: 'arcteryx',
+          shortLabel: 'Arc\'teryx SV',
+          title: 'Arc\'teryx Alpha SV Hardshell Jacket',
+          query: 'Arcteryx Alpha SV Gore-Tex Pro Jacket',
+          category: 'Techwear',
+          era: 'GORE-TEX Pro · Waterproof Shell · Men\'s',
+          code: 'CHZ-9045',
+          defaultRack: 35.00,
+          soldCount: 28,
+          activeCount: 15,
+          cuesTagged: [
+            'Inspect interior seam tape for peeling or delamination (major price hit).',
+            'Count fossil rib segments on chest logo; fakes often misalign.',
+            'Verify white interior pocket tag font and PO# format.'
+          ],
+          cuesTagless: [
+            'Missing interior wash/PO tag is a major counterfeit red flag.',
+            'Check WaterTight zippers and laminated brim stiffness.',
+            'Assume unverified value until authenticated in hand.'
+          ],
+          comps: [
+            { platform: 'Grailed', title: 'Arc\'teryx Alpha SV Shell Black Men\'s L', condition: 'Pre-Owned', date: '2d ago', price: 465.00, ship: 15.00, outlier: false },
+            { platform: 'eBay', title: 'Arcteryx Alpha SV Gore-Tex Pro Jacket M', condition: 'Very Good', date: '4d ago', price: 420.00, ship: 12.00, outlier: false },
+            { platform: 'Depop', title: 'Arcteryx Alpha SV Red Shell Damaged Tape', condition: 'Flawed', date: '5d ago', price: 135.00, ship: 10.00, outlier: true },
+            { platform: 'eBay', title: 'Arc\'teryx Alpha SV Hardshell Navy Large', condition: 'Pre-Owned', date: '7d ago', price: 390.00, ship: 14.00, outlier: false },
+            { platform: 'Poshmark', title: 'Arcteryx Alpha SV Jacket Mens Medium', condition: 'Good', date: '10d ago', price: 440.00, ship: 7.97, outlier: false }
+          ]
+        },
+        {
+          id: 'walkman',
+          shortLabel: 'Walkman F10',
+          title: 'Vintage Sony Walkman WM-F10',
+          query: 'Sony Walkman WM-F10 Cassette Player',
+          category: 'Audio',
+          era: 'AM/FM Stereo Cassette · 1983–1984',
+          code: 'CHZ-2188',
+          defaultRack: 12.00,
+          soldCount: 19,
+          activeCount: 11,
+          cuesTagged: [
+            'Check battery compartment for green acid corrosion.',
+            'Test telescoping mechanism and AM/FM switch click.',
+            'Original MDR headphones or pouch adds $60–$120.'
+          ],
+          cuesTagless: [
+            'Missing serial plate lowers collector ceiling ~25%.',
+            'Inspect capstan and rubber drive belt through window.',
+            'List clearly as Tested Working vs. Powers On / Untested.'
+          ],
+          comps: [
+            { platform: 'eBay', title: 'Sony Walkman WM-F10 Serviced New Belt', condition: 'Working', date: '3d ago', price: 245.00, ship: 9.50, outlier: false },
+            { platform: 'eBay', title: 'Vintage Sony WM-F10 Red Cassette Player', condition: 'Working', date: '6d ago', price: 210.00, ship: 11.00, outlier: false },
+            { platform: 'Mercari', title: 'Sony Walkman WM-F10 Corrosion For Parts', condition: 'Parts Only', date: '8d ago', price: 49.00, ship: 6.50, outlier: true },
+            { platform: 'eBay', title: 'Sony WM-F10 Silver Untested Cassette', condition: 'Untested', date: '10d ago', price: 155.00, ship: 8.50, outlier: false },
+            { platform: 'Depop', title: '1980s Sony Walkman WM-F10 Compact', condition: 'Pre-Owned', date: '14d ago', price: 190.00, ship: 9.00, outlier: false }
+          ]
+        },
+        {
+          id: 'bandtee',
+          shortLabel: 'Tagless Tee',
+          title: 'Tagless Heavyweight Band Tee',
+          query: 'Vintage 90s Single Stitch Heavyweight Band Tee',
+          category: 'Apparel',
+          era: 'Faded Black · Single-Stitch Sleeve · Est. 90s',
+          code: 'CHZ-6502',
+          defaultRack: 6.99,
+          soldCount: 24,
+          activeCount: 41,
+          cuesTagged: [
+            'Check print cracking and copyright year along graphic edge.',
+            'Compare single-stitch sleeve/hem consistency.',
+            'Measure pit-to-pit — boxy XL/XXL commands premium.'
+          ],
+          cuesTagless: [
+            'Tag cut out — verify stitch style (single vs. modern double-stitch).',
+            'Feel cotton weight; heavy dry hand-feel beats slick modern reprints.',
+            'High repro risk: cap rack spend under $10 unless print is verified.'
+          ],
+          comps: [
+            { platform: 'Depop', title: '90s Faded Band Tee Single Stitch Boxy L', condition: 'Faded', date: '2d ago', price: 42.00, ship: 6.00, outlier: false },
+            { platform: 'Grailed', title: 'Vintage Heavyweight Graphic Tee Washed XL', condition: 'Used', date: '5d ago', price: 38.00, ship: 7.00, outlier: false },
+            { platform: 'eBay', title: 'Vintage Black Graphic Tee No Tag Pinholes', condition: 'Fair', date: '6d ago', price: 14.00, ship: 5.00, outlier: true },
+            { platform: 'Poshmark', title: 'Retro Concert Tee Faded Black Large', condition: 'Good', date: '9d ago', price: 32.00, ship: 7.97, outlier: false },
+            { platform: 'Mercari', title: 'Unbranded Heavyweight Band Shirt XL', condition: 'Used', date: '11d ago', price: 24.00, ship: 5.99, outlier: false }
+          ]
+        }
+      ];
+
+      // App State
+      const state = {
+        activeTab: 'scan',
+        presetId: 'carhartt',
+        noTag: false,
+        shots: { front: null, tag: null, detail: null },
+        rackPrice: 18.00,
+        calcPlatform: 'eBay',
+        mpFilter: 'All',
+        stripOutliers: true,
+        deferredPrompt: null,
+        liveApiEnabled: false,
+        apiEndpoint: '/api/comps',
+        defaultStore: 'Goodwill',
+        tripGasCost: 0,
+        liveDeepLinks: null,
+        vault: loadVault()
+      };
+
+      const $ = (id) => document.getElementById(id);
+
+      function toast(msg) {
+        const el = $('toast');
+        el.textContent = msg;
+        el.classList.remove('hidden');
+        clearTimeout(toast._t);
+        toast._t = setTimeout(() => el.classList.add('hidden'), 2000);
+      }
+
+      function currentPreset() {
+        return PRESETS.find((p) => p.id === state.presetId) || PRESETS[0];
+      }
+
+      function money(n) {
+        return '$' + Number(n).toFixed(2);
+      }
+
+      function median(arr) {
+        if (!arr.length) return 0;
+        const sorted = [...arr].sort((a, b) => a - b);
+        const mid = Math.floor(sorted.length / 2);
+        return sorted.length % 2 !== 0 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+      }
+
+      function getFilteredComps(preset) {
+        let list = preset.comps;
+        if (state.stripOutliers) list = list.filter((c) => !c.outlier);
+        if (state.mpFilter !== 'All') list = list.filter((c) => c.platform === state.mpFilter);
+        return list;
+      }
+
+      function computeMetrics(preset) {
+        const cleanComps = state.stripOutliers ? preset.comps.filter((c) => !c.outlier) : preset.comps;
+        const prices = cleanComps.map((c) => c.price);
+        const med = median(prices);
+        const minP = prices.length ? Math.min(...prices) : 0;
+        const maxP = prices.length ? Math.max(...prices) : 0;
+        const str = Math.round((preset.soldCount / (preset.soldCount + preset.activeCount)) * 100);
+        const feeRate = PLATFORM_FEES[state.calcPlatform] || 0.1325;
+        const estFee = med * feeRate;
+        const netProfit = med - estFee - state.rackPrice;
+        const roi = state.rackPrice > 0 ? Math.round((netProfit / state.rackPrice) * 100) : 0;
+        const maxToPay = Math.max(0, (med * (1 - feeRate)) / 2.5);
+
+        // Resale Score 1-100 combining STR, margin, and tag penalty
+        let score = Math.round((str * 0.55) + Math.min(45, (netProfit / Math.max(1, med)) * 60));
+        if (state.noTag) score = Math.max(12, score - 14);
+        score = Math.min(99, Math.max(10, score));
+
+        let verdict = 'BUY';
+        if (state.rackPrice > maxToPay * 1.45 || str < 40 || score < 50) {
+          verdict = 'SKIP';
+        } else if (state.rackPrice > maxToPay || str < 58 || state.noTag) {
+          verdict = 'MAYBE';
+        }
+
+        return { med, minP, maxP, str, feeRate, estFee, netProfit, roi, maxToPay, score, verdict, cleanComps };
+      }
+
+      // Tabs Navigation
+      function switchTab(tab) {
+        state.activeTab = tab;
+        ['scan', 'comps', 'vault', 'app'].forEach((t) => {
+          $('view-' + t).classList.toggle('hidden', t !== tab);
+        });
+        document.querySelectorAll('.tab-btn').forEach((btn) => {
+          const active = btn.dataset.tab === tab;
+          btn.classList.toggle('text-signal', active);
+          btn.classList.toggle('border-signal', active);
+          btn.classList.toggle('text-steel', !active);
+          btn.classList.toggle('border-transparent', !active);
+        });
+        if (tab === 'comps') renderComps();
+        if (tab === 'vault') renderVault();
+      }
+
+      document.querySelectorAll('.tab-btn').forEach((btn) => {
+        btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+      });
+
+      $('jump-comps-btn').addEventListener('click', () => switchTab('comps'));
+
+      // Render Preset Pills
+      function renderPresets() {
+        const strip = $('preset-strip');
+        strip.innerHTML = '';
+        PRESETS.forEach((p) => {
+          const active = p.id === state.presetId;
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `font-mono text-[10px] uppercase px-2.5 py-1.5 border shrink-0 transition-colors ${
+            active ? 'border-signal bg-signal text-obsidian font-bold' : 'border-hairline bg-graphite text-steel hover:text-bone'
+          }`;
+          btn.textContent = p.shortLabel;
+          btn.addEventListener('click', () => {
+            state.presetId = p.id;
+            state.rackPrice = p.defaultRack;
+            $('rack-price-input').value = p.defaultRack.toFixed(2);
+            $('vf-item-hint').textContent = p.shortLabel;
+            renderPresets();
+            renderVerdict();
+            renderComps();
+            toast(`LOADED ${p.shortLabel.toUpperCase()}`);
+          });
+          strip.appendChild(btn);
+        });
+      }
+
+      // 3-Slot Photo Capture
+      document.querySelectorAll('.intake-slot').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const slot = btn.dataset.slot;
+          if (slot === 'tag' && state.noTag) {
+            toast('NO TAG MODE ACTIVE');
+            return;
+          }
+          $('file-' + slot).click();
+        });
+      });
+
+      ['front', 'tag', 'detail'].forEach((slot) => {
+        $('file-' + slot).addEventListener('change', (e) => {
+          const file = e.target.files?.[0];
+          if (!file) return;
+          const reader = new FileReader();
+          reader.onload = (ev) => {
+            state.shots[slot] = ev.target.result;
+            const thumb = $('thumb-' + slot);
+            thumb.src = ev.target.result;
+            thumb.classList.remove('hidden');
+            const st = $('st-' + slot);
+            st.textContent = 'OK';
+            st.className = 'font-mono text-[9px] text-mint font-bold';
+            if (slot === 'front') {
+              $('vf-img').src = ev.target.result;
+              $('vf-img').classList.remove('hidden');
+              $('vf-empty').classList.add('hidden');
+            }
+            updateHUD();
+          };
+          reader.readAsDataURL(file);
+        });
+      });
+
+      function updateHUD() {
+        const count = Object.values(state.shots).filter(Boolean).length;
+        const max = state.noTag ? 2 : 3;
+        $('hud-shots').textContent = `SHOTS: ${Math.min(count, max)}/${max}`;
+        $('hud-mode').textContent = state.noTag ? 'TAG: MISSING' : 'TAG: ON';
+      }
+
+      // No Tag / Missing Label Toggle
+      $('no-tag-toggle').addEventListener('click', () => {
+        state.noTag = !state.noTag;
+      // Run Verdict Scan Animation (+ optional Live /api/comps POST with graceful fallback)
+      $('scan-cta-btn').addEventListener('click', async () => {
+        const beam = $('scan-beam');
+        beam.classList.remove('hidden');
+        const p = currentPreset();
+
+        if (state.liveApiEnabled) {
+          try {
+            const res = await fetch(state.apiEndpoint || '/api/comps', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                query: p.query,
+                noTag: state.noTag,
+                category: p.category
+              })
+            });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const data = await res.json();
+            if (data && data.links) {
+              state.liveDeepLinks = data.links;
+            }
+            $('api-status-badge').textContent = 'MODE: LIVE CONNECTED';
+            $('api-status-badge').className = 'font-mono text-[9px] text-mint';
+            toast('LIVE COMPS SYNCED');
+          } catch (err) {
+            state.liveDeepLinks = null;
+            $('api-status-badge').textContent = 'MODE: DEMO FALLBACK (OFFLINE)';
+            $('api-status-badge').className = 'font-mono text-[9px] text-amber';
+            toast('OFFLINE — USING DEMO DATA');
+          }
+          beam.classList.add('hidden');
+          renderVerdict();
+          renderComps();
+          $('verdict-card').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          return;
+        }
+
+        setTimeout(() => {
+          beam.classList.add('hidden');
+          renderVerdict();
+          $('verdict-card').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          toast('VERDICT UPDATED');
+        }, 700);
+      });
+
+      // Render Verdict Card
+      function renderVerdict() {
+        const p = currentPreset();
+        const m = computeMetrics(p);
+
+        $('v-code').textContent = `#${p.code}`;
+        $('v-category').textContent = p.category;
+        $('v-title').textContent = p.title;
+        $('v-era').textContent = p.era;
+        $('v-score').textContent = m.score;
+        $('v-median').textContent = money(m.med);
+        $('v-range').textContent = `${money(m.minP)}–${money(m.maxP)}`;
+        $('v-maxpay').textContent = money(m.maxToPay);
+        $('v-str').textContent = `${m.str}%`;
+        $('v-str-raw').textContent = `${p.soldCount}S / ${p.activeCount}A`;
+        $('v-str-bar').style.width = `${m.str}%`;
+
+        const strBar = $('v-str-bar');
+        const strLbl = $('v-str-label');
+        const strTrap = $('str-trap-warning');
+        if (m.str >= 65) {
+          strBar.className = 'h-full bg-mint transition-all duration-300';
+          strLbl.className = 'text-mint font-semibold';
+          strLbl.textContent = 'FAST MOVER';
+          strTrap.classList.add('hidden');
+        } else if (m.str >= 40) {
+          strBar.className = 'h-full bg-amber transition-all duration-300';
+          strLbl.className = 'text-amber font-semibold';
+          strLbl.textContent = 'STEADY DEMAND';
+          strTrap.classList.add('hidden');
+        } else {
+          strBar.className = 'h-full bg-crimson transition-all duration-300';
+          strLbl.className = 'text-crimson font-semibold';
+          strLbl.textContent = 'SLOW MOVER · STR TRAP';
+          strTrap.classList.remove('hidden');
+        }
+
+        const stamp = $('v-stamp');
+        stamp.textContent = m.verdict;
+        stamp.className = 'font-mono text-xs font-bold uppercase px-2.5 py-1 border-2 tracking-widest ';
+        if (m.verdict === 'BUY') stamp.classList.add('text-mint', 'border-mint');
+        else if (m.verdict === 'MAYBE') stamp.classList.add('text-amber', 'border-amber');
+        else stamp.classList.add('text-crimson', 'border-crimson');
+
+        $('calc-fee').textContent = '-' + money(m.estFee);
+        const profitEl = $('calc-profit');
+        profitEl.textContent = (m.netProfit >= 0 ? '+' : '') + money(m.netProfit);
+        profitEl.className = `font-bold tabular-nums ${m.netProfit >= 0 ? 'text-mint' : 'text-crimson'}`;
+        $('calc-roi').textContent = `${m.roi}%`;
+
+        $('v-tag-badge').textContent = state.noTag ? 'TAGLESS CUES' : 'STANDARD CUES';
+        const cuesEl = $('v-cues');
+        cuesEl.innerHTML = '';
+        (state.noTag ? p.cuesTagless : p.cuesTagged).forEach((text) => {
+          const li = document.createElement('li');
+          li.className = 'flex items-start gap-2';
+          li.innerHTML = `<span class="text-signal shrink-0">[→]</span><span>${text}</span>`;
+          cuesEl.appendChild(li);
+        });
+      }
+
+      // Copy SEO Listing Draft
+      $('copy-draft-btn').addEventListener('click', () => {
+        const p = currentPreset();
+        const m = computeMetrics(p);
+        const listPrice = (m.med * 1.1).toFixed(2);
+        const draft = [
+          `${p.title} - ${p.category} ${state.noTag ? '(No Tag)' : 'Authentic'}`,
+          `Suggested List Price: $${listPrice} (Median Sold: ${money(m.med)})`,
+          `Condition: Pre-owned, inspect photos carefully for wear/measurements.`,
+          `Era/Details: ${p.era}`,
+          `Category: ${p.category} | Ships fast via ${state.calcPlatform}.`
+        ].join('\n');
+        copyText(draft, 'LISTING DRAFT COPIED');
+      });
+
+      function copyText(text, successMsg) {
+        if (navigator.clipboard && window.isSecureContext) {
+          navigator.clipboard.writeText(text).then(() => toast(successMsg)).catch(() => fallbackCopy(text, successMsg));
+        } else {
+          fallbackCopy(text, successMsg);
+        }
+      }
+
+      function fallbackCopy(text, successMsg) {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.left = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand('copy'); } catch {}
+        document.body.removeChild(ta);
+        toast(successMsg);
+      }
+
+      // Render Multi-Marketplace Comps Collective
+      function renderComps() {
+        const p = currentPreset();
+        const m = computeMetrics(p);
+        const filtered = getFilteredComps(p);
+
+        $('comps-item-title').textContent = p.title;
+        $('comps-median-display').textContent = money(m.med);
+        $('comps-count-display').textContent = `${filtered.length} SALE${filtered.length === 1 ? '' : 'S'}`;
+
+        // Marketplace Filter Pills
+        const mpBar = $('mp-filter-bar');
+        mpBar.innerHTML = '';
+        ['All', 'eBay', 'Depop', 'Poshmark', 'Grailed', 'Mercari'].forEach((mp) => {
+          const active = state.mpFilter === mp;
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `font-mono text-[10px] uppercase px-2.5 py-1 border shrink-0 transition-colors ${
+            active ? 'border-signal bg-signal/15 text-signal font-bold' : 'border-hairline bg-graphite text-steel hover:text-bone'
+          }`;
+          btn.textContent = mp;
+          btn.addEventListener('click', () => {
+            state.mpFilter = mp;
+            renderComps();
+          });
+          mpBar.appendChild(btn);
+        });
+
+        // Pre-filled Deep Links
+        const q = encodeURIComponent(p.query);
+        const links = [
+          { label: 'eBay Sold', sub: 'LH_Sold=1', url: `https://www.ebay.com/sch/i.html?_nkw=${q}&LH_Sold=1&LH_Complete=1` },
+          { label: 'Depop Search', sub: 'Live listings', url: `https://www.depop.com/search/?q=${q}` },
+          { label: 'Poshmark', sub: 'Sold / Active', url: `https://poshmark.com/search?query=${q}&availability=sold_out` },
+          { label: 'Grailed', sub: 'Menswear comps', url: `https://www.grailed.com/shop/${q}` },
+          { label: 'PriceCharting', sub: 'Games / Consoles', url: `https://www.pricecharting.com/search-products?q=${q}&type=prices` }
+        ];
+        const dlGrid = $('deep-links-grid');
+        dlGrid.innerHTML = '';
+        links.forEach((l) => {
+          const a = document.createElement('a');
+          a.href = l.url;
+          a.target = '_blank';
+          a.rel = 'noopener noreferrer';
+          a.className = 'border border-hairline bg-graphite px-2.5 py-2 flex items-center justify-between hover:border-signal transition-colors';
+          a.innerHTML = `<div><p class="font-mono text-[10px] font-bold text-bone uppercase">${l.label}</p><p class="font-mono text-[8px] text-steel uppercase">${l.sub}</p></div><span class="font-mono text-xs text-signal">↗</span>`;
+          dlGrid.appendChild(a);
+        });
+
+        // Receipt Cards
+        const list = $('receipts-list');
+        list.innerHTML = '';
+        if (!filtered.length) {
+          list.innerHTML = `<div class="border border-hairline bg-graphite p-5 text-center font-mono text-[10px] text-steel uppercase">No sales match this filter</div>`;
+          return;
+        }
+
+        filtered.forEach((c) => {
+          const fee = PLATFORM_FEES[c.platform] || 0.1325;
+          const netPayout = c.price * (1 - fee);
+          const card = document.createElement('div');
+          card.className = `border ${c.outlier ? 'border-amber/50 bg-[#14120d]' : 'border-hairline bg-graphite'} p-3 space-y-2`;
+          card.innerHTML = `
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5">
+                  <span class="font-mono text-[9px] font-bold uppercase px-1.5 py-0.5 border border-hairline bg-obsidian text-bone">${c.platform}</span>
+                  <span class="font-mono text-[9px] text-steel uppercase">${c.condition}</span>
+                  ${c.outlier ? '<span class="font-mono text-[8px] text-amber border border-amber/60 px-1 uppercase">Outlier</span>' : ''}
+                </div>
+                <p class="text-xs font-medium text-bone mt-1 leading-snug">${c.title}</p>
+              </div>
+              <span class="font-mono text-[9px] text-steel shrink-0">${c.date}</span>
+            </div>
+            <div class="flex items-center justify-between border-t border-hairline pt-2 font-mono text-[10px] tabular-nums">
+              <span class="text-steel">Sold <strong class="text-bone">${money(c.price)}</strong> + ${money(c.ship)} ship</span>
+              <span class="text-mint font-bold">NET ${money(netPayout)}</span>
+            </div>
+          `;
+          list.appendChild(card);
+        });
+      }
+
+      // Outlier Switch Toggle
+      $('outlier-toggle-btn').addEventListener('click', () => {
+        state.stripOutliers = !state.stripOutliers;
+        const btn = $('outlier-toggle-btn');
+        const knob = $('outlier-knob');
+        btn.setAttribute('aria-checked', String(state.stripOutliers));
+        if (state.stripOutliers) {
+          btn.className = 'w-10 h-5 border border-signal bg-signal/20 relative transition-colors shrink-0';
+          knob.className = 'absolute top-0.5 left-[20px] w-3.5 h-3.5 bg-signal transition-all';
+        } else {
+          btn.className = 'w-10 h-5 border border-hairline bg-obsidian relative transition-colors shrink-0';
+          knob.className = 'absolute top-0.5 left-0.5 w-3.5 h-3.5 bg-steel transition-all';
+        }
+        renderVerdict();
+        renderComps();
+        toast(state.stripOutliers ? 'OUTLIERS STRIPPED' : 'OUTLIERS INCLUDED');
+      });
+
+      // Vault Persistence (localStorage)
+      function loadVault() {
+        try {
+          return JSON.parse(localStorage.getItem(VAULT_KEY)) || [];
+        } catch {
+          return [];
+        }
+      }
+
+      function saveVault() {
+        localStorage.setItem(VAULT_KEY, JSON.stringify(state.vault));
+      }
+
+      $('save-to-vault-btn').addEventListener('click', () => {
+        const p = currentPreset();
+        const m = computeMetrics(p);
+        state.vault.unshift({
+          uid: Date.now().toString(36),
+          title: p.title,
+          category: p.category,
+          store: state.defaultStore || 'Goodwill',
+          platform: state.calcPlatform || 'eBay',
+          status: 'Watching',
+          bin: '',
+          paid: state.rackPrice,
+          estValue: Number(m.med.toFixed(2)),
+          soldFor: 0,
+          createdAt: new Date().toISOString().slice(0, 10)
+        });
+        saveVault();
+        toast(`SAVED (${state.defaultStore.toUpperCase()})`);
+      });
+
+      function renderVault() {
+        const list = $('vault-list');
+        let invested = 0;
+        let estValue = 0;
+        let realized = 0;
+
+        state.vault.forEach((item) => {
+          if (item.status === 'Bought' || item.status === 'Listed' || item.status === 'Sold') {
+            invested += Number(item.paid) || 0;
+          }
+          if (item.status !== 'Sold') {
+            estValue += Number(item.estValue) || 0;
+          } else {
+            realized += (Number(item.soldFor) || 0) - (Number(item.paid) || 0);
+          }
+        });
+
+        const trueTripRoi = realized - (Number(state.tripGasCost) || 0);
+
+        $('vault-total-invested').textContent = money(invested);
+        $('vault-total-value').textContent = money(estValue);
+        const rEl = $('vault-total-realized');
+        rEl.textContent = (trueTripRoi >= 0 ? '+' : '') + money(trueTripRoi);
+        rEl.className = `font-mono text-sm font-bold tabular-nums mt-0.5 ${trueTripRoi >= 0 ? 'text-mint' : 'text-crimson'}`;
+        $('vault-count-label').textContent = `${state.vault.length} ITEM${state.vault.length === 1 ? '' : 'S'} STORED`;
+
+        list.innerHTML = '';
+        if (!state.vault.length) {
+          list.innerHTML = `
+            <div class="border border-hairline bg-graphite p-6 text-center space-y-1">
+              <p class="font-mono text-[11px] uppercase text-steel">Vault is empty</p>
+              <p class="text-xs text-steel">Save items from the Scan tab to track inventory, bin locations, and realized profit.</p>
+            </div>`;
+          return;
+        }
+
+        state.vault.forEach((item, idx) => {
+          const card = document.createElement('div');
+          card.className = 'border border-hairline bg-graphite p-3 space-y-2.5';
+          const statuses = ['Watching', 'Bought', 'Listed', 'Sold'];
+          const chipsHtml = statuses.map((st) => {
+            const active = item.status === st;
+            return `<button type="button" data-idx="${idx}" data-status="${st}" class="vault-status-btn font-mono text-[9px] uppercase px-2 py-0.5 border ${
+              active ? 'border-signal bg-signal text-obsidian font-bold' : 'border-hairline text-steel hover:text-bone'
+            }">${st}</button>`;
+          }).join('');
+
+          card.innerHTML = `
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <p class="font-mono text-[9px] text-steel uppercase">${item.store || 'Goodwill'} · ${item.category} · ${item.createdAt}</p>
+                <p class="text-sm font-semibold leading-tight truncate">${item.title}</p>
+              </div>
+              <button type="button" data-del="${idx}" class="vault-del-btn font-mono text-[9px] uppercase text-steel hover:text-crimson shrink-0">Del</button>
+            </div>
+            <div class="flex flex-wrap gap-1">${chipsHtml}</div>
+            <div class="grid grid-cols-3 gap-1.5 font-mono text-[10px]">
+              <div class="border border-hairline bg-obsidian px-2 py-1">
+                <span class="block text-[8px] text-steel uppercase">Paid ($)</span>
+                <input type="number" step="0.01" data-idx="${idx}" data-field="paid" value="${item.paid}" class="vault-inp w-full bg-transparent text-bone tabular-nums focus:outline-none" />
+              </div>
+              <div class="border border-hairline bg-obsidian px-2 py-1">
+                <span class="block text-[8px] text-steel uppercase">Sold ($)</span>
+                <input type="number" step="0.01" data-idx="${idx}" data-field="soldFor" value="${item.soldFor}" class="vault-inp w-full bg-transparent text-mint tabular-nums focus:outline-none" />
+              </div>
+              <div class="border border-hairline bg-obsidian px-2 py-1">
+                <span class="block text-[8px] text-steel uppercase">Store</span>
+                <input type="text" data-idx="${idx}" data-field="store" value="${(item.store || 'Goodwill').replace(/"/g, '&quot;')}" placeholder="Goodwill" class="vault-inp w-full bg-transparent text-bone focus:outline-none placeholder:text-steel/40" />
+              </div>
+            </div>
+          `;
+          list.appendChild(card);
+        });
+
+        list.querySelectorAll('.vault-status-btn').forEach((b) => {
+          b.addEventListener('click', () => {
+            const i = Number(b.dataset.idx);
+            state.vault[i].status = b.dataset.status;
+            saveVault();
+            renderVault();
+          });
+        });
+
+        list.querySelectorAll('.vault-inp').forEach((inp) => {
+          inp.addEventListener('change', (e) => {
+            const i = Number(e.target.dataset.idx);
+            const f = e.target.dataset.field;
+            state.vault[i][f] = (f === 'bin' || f === 'store') ? e.target.value : (parseFloat(e.target.value) || 0);
+            saveVault();
+            renderVault();
+          });
+        });
+      // CSV Export (Title, Store, Status, Buy Cost, Target Price, Platform, Sold Date, Net Profit)
+      $('export-csv-btn').addEventListener('click', () => {
+        if (!state.vault.length) {
+          toast('VAULT IS EMPTY');
+          return;
+        }
+        const headers = ['Title', 'Store', 'Status', 'Buy Cost', 'Target Price', 'Platform', 'Sold Date', 'Net Profit'];
+        const rows = state.vault.map((i) => {
+          const buy = Number(i.paid) || 0;
+          const target = Number(i.estValue) || 0;
+          const sold = Number(i.soldFor) || 0;
+          const net = i.status === 'Sold' ? (sold - buy).toFixed(2) : (target - buy).toFixed(2);
+          return [
+            `"${(i.title || '').replace(/"/g, '""')}"`,
+            `"${(i.store || 'Goodwill').replace(/"/g, '""')}"`,
+            i.status,
+            buy.toFixed(2),
+            target.toFixed(2),
+            i.platform || state.calcPlatform,
+            i.status === 'Sold' ? i.createdAt : '',
+            net
+          ].join(',');
+        });
+        const csv = [headers.join(','), ...rows].join('\n');
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `chez-vault-${new Date().toISOString().slice(0, 10)}.csv`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        toast('CSV EXPORTED');
+      });
+
+      $('vault-clear-all-btn').addEventListener('click', () => {
+        if (!state.vault.length) return;
+        state.vault = [];
+        saveVault();
+        renderVault();
+        toast('VAULT CLEARED');
+      });
+
+      // Store selector & Trip Gas/Mileage listeners
+      $('vault-default-store').addEventListener('change', (e) => {
+        state.defaultStore = e.target.value;
+      });
+      $('vault-gas-input').addEventListener('input', (e) => {
+        state.tripGasCost = Math.max(0, parseFloat(e.target.value) || 0);
+        renderVault();
+      });
+
+      // Live API Mode toggle & endpoint input
+      $('api-mode-toggle').addEventListener('click', () => {
+        state.liveApiEnabled = !state.liveApiEnabled;
+        const btn = $('api-mode-toggle');
+        const knob = $('api-mode-knob');
+        btn.setAttribute('aria-checked', String(state.liveApiEnabled));
+        if (state.liveApiEnabled) {
+          btn.className = 'w-10 h-5 border border-signal bg-signal/20 relative transition-colors shrink-0';
+          knob.className = 'absolute top-0.5 left-[20px] w-3.5 h-3.5 bg-signal transition-all';
+          $('api-status-badge').textContent = 'MODE: LIVE ON NEXT SCAN';
+          $('api-status-badge').className = 'font-mono text-[9px] text-mint';
+        } else {
+          btn.className = 'w-10 h-5 border border-hairline bg-obsidian relative transition-colors shrink-0';
+          knob.className = 'absolute top-0.5 left-0.5 w-3.5 h-3.5 bg-steel transition-all';
+          $('api-status-badge').textContent = 'MODE: DEMO FALLBACK';
+          $('api-status-badge').className = 'font-mono text-[9px] text-steel';
+        }
+      });
+      $('api-endpoint-input').addEventListener('input', (e) => {
+        state.apiEndpoint = e.target.value.trim() || '/api/comps';
+      });
+        });
+      }
+
+      // CSV Export
+      $('export-csv-btn').addEventListener('click', () => {
+        if (!state.vault.length) {
+          toast('VAULT IS EMPTY');
+          return;
+        }
+        const headers = ['Title', 'Category', 'Status', 'Bin', 'Paid', 'EstValue', 'SoldFor', 'Date'];
+        const rows = state.vault.map((i) => [
+          `"${(i.title || '').replace(/"/g, '""')}"`,
+          i.category,
+          i.status,
+          `"${(i.bin || '').replace(/"/g, '""')}"`,
+          i.paid,
+          i.estValue,
+          i.soldFor,
+          i.createdAt
+        ].join(','));
+        const csv = [headers.join(','), ...rows].join('\n');
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `chez-vault-${new Date().toISOString().slice(0, 10)}.csv`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        toast('CSV EXPORTED');
+      });
+
+      $('vault-clear-all-btn').addEventListener('click', () => {
+        if (!state.vault.length) return;
+        state.vault = [];
+        saveVault();
+        renderVault();
+        toast('VAULT CLEARED');
+      });
+
+      // Copy Cloudflare/Vercel Worker Snippet
+      $('copy-worker-btn').addEventListener('click', () => {
+        copyText($('worker-code-block').innerText, 'WORKER CODE COPIED');
+      });
+
+      // Install Sheet & Native PWA Prompt
+      const openSheet = () => $('install-sheet').classList.remove('hidden');
+      const closeSheet = () => $('install-sheet').classList.add('hidden');
+      $('open-install-sheet-btn').addEventListener('click', openSheet);
+      $('close-install-sheet-btn').addEventListener('click', closeSheet);
+
+      window.addEventListener('beforeinstallprompt', (e) => {
+        e.preventDefault();
+        state.deferredPrompt = e;
+        $('pwa-state-tag').textContent = 'PROMPT READY';
+        $('pwa-state-tag').classList.add('text-mint');
+      });
+
+      async function triggerInstall() {
+        if (state.deferredPrompt) {
+          state.deferredPrompt.prompt();
+          const { outcome } = await state.deferredPrompt.userChoice;
+          state.deferredPrompt = null;
+          closeSheet();
+          toast(outcome === 'accepted' ? 'INSTALLING PWA' : 'INSTALL CANCELLED');
+        } else {
+          toast('USE SHARE → ADD TO HOME');
+        }
+      }
+
+      $('pwa-install-btn').addEventListener('click', triggerInstall);
+      $('sheet-install-now-btn').addEventListener('click', triggerInstall);
+
+      // Initial boot
+      renderPresets();
+      updateHUD();
+      renderVerdict();
+      renderComps();
+      $('vf-item-hint').textContent = currentPreset().shortLabel;
+    })();
+  </script>
+</body>
+</html>
