@@ -1,6 +1,6 @@
 {
   "name": "Chez Thrift Scanner",
-  "description": "In-store resale appraisal PWA with server-side Gemini Vision identification, interactive sold comps price charts, marketplace deep links, and Vault Trip ROI tracking.",
+  "description": "Free public thrift resale scanner PWA with photo-to-photo visual matching, Rapid Same-Item & Shelf Sweep camera, vintage tag & RN# intelligence, live sold comps, and Vault ROI tracking.",
   "requestFramePermissions": ["camera"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

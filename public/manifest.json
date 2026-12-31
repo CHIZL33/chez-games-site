@@ -2,7 +2,7 @@
   "id": "/",
   "name": "Chez Thrift Scanner",
   "short_name": "ChezScan",
-  "description": "In-store resale appraisal PWA with Gemini Vision identification, interactive sold comps charts, and Vault Trip ROI tracking.",
+  "description": "Free public thrift resale scanner PWA with photo-to-photo visual matching, Rapid Same-Item & Shelf Sweep camera, vintage tag & RN# intelligence, live sold comps, and Vault ROI tracking.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

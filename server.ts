@@ -4,6 +4,15 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI } from '@google/genai';
+import { analyzePhotoWithServerClip, prewarmServerClip } from './src/server/freeClipLens';
+import {
+  getCloudVisionStatus,
+  prewarmVisualMatcher,
+  refineCompsForExactMatch,
+  runHybridVisualMatch,
+} from './src/server/visualMatcher';
+import { buildRichDeepLinks } from './src/server/marketplaceSearch';
+import { PlatformName, ThriftCategoryHint } from './src/types';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -217,23 +226,267 @@ async function startServer() {
 
   app.use(express.json({ limit: '25mb' }));
 
+  app.use((_req, res, next) => {
+    res.setHeader('Permissions-Policy', 'camera=*');
+    next();
+  });
+
   // Preserve existing GitHub repo static routes (/bots/ permit dashboard)
   app.use('/bots', express.static(path.join(__dirname, 'bots')));
 
+  // In-memory per-IP daily rate limiter for /api/comps (protects owner's Gemini quota)
+  const GEMINI_DAILY_LIMIT = Math.max(1, Number(process.env.GEMINI_DAILY_LIMIT) || 15);
+  const ipQuotaMap = new Map<string, { count: number; resetAt: number }>();
+
+  const checkIpRateLimit = (ip: string): { allowed: boolean; remaining: number } => {
+    const now = Date.now();
+    const record = ipQuotaMap.get(ip);
+    if (!record || now > record.resetAt) {
+      ipQuotaMap.set(ip, { count: 1, resetAt: now + 24 * 60 * 60 * 1000 });
+      return { allowed: true, remaining: GEMINI_DAILY_LIMIT - 1 };
+    }
+    if (record.count >= GEMINI_DAILY_LIMIT) {
+      return { allowed: false, remaining: 0 };
+    }
+    record.count += 1;
+    return { allowed: true, remaining: GEMINI_DAILY_LIMIT - record.count };
+  };
+
+  // Quietly pre-warm free server-side OpenAI CLIP models (classifier + photo-to-photo embedder)
+  prewarmServerClip();
+  prewarmVisualMatcher();
+
   app.get('/api/health', (_req, res) => {
+    const cv = getCloudVisionStatus();
     res.json({
       ok: true,
       visionConfigured: Boolean(process.env.GEMINI_API_KEY || process.env.API_KEY),
+      ownerLocked: Boolean(process.env.OWNER_PASSCODE),
+      dailyLimit: GEMINI_DAILY_LIMIT,
       webGrounding: true,
       liveFreeWebComps: true,
+      freeServerClipLens: true,
+      photoToPhotoVisual: true,
+      cloudVisionConfigured: cv.configured,
+      cloudVisionAvailable: cv.available,
+      cloudVisionMonthlyCap: cv.monthlyCap,
+      barcodeLookup: true,
       timestamp: new Date().toISOString(),
     });
   });
 
-  // Helper: extract JSON object from Poshmark embedded catalog state (zero API key, live web sold comps)
-  const fetchPoshmarkCatalog = async (query: string, availability: 'sold_out' | 'available') => {
+  // Core Hybrid Visual Match route (100% public & uncapped photo-to-photo CLIP cosine matching + optional free-tier Cloud Vision Web Detection)
+  app.post('/api/visual-match', async (req, res) => {
+    try {
+      const body = req.body ?? {};
+      const croppedImage = typeof body.croppedImage === 'string' ? body.croppedImage : '';
+      if (!parseDataUrl(croppedImage)) {
+        return res.status(400).json({ error: 'A valid cropped base64 image data URL is required.' });
+      }
+      const allowedHints = new Set<ThriftCategoryHint>([
+        'auto',
+        'apparel',
+        'shoes_bags',
+        'games_tech',
+        'glass_antiques',
+      ]);
+      const categoryHint: ThriftCategoryHint = allowedHints.has(body.categoryHint)
+        ? body.categoryHint
+        : 'auto';
+
+      const allowedPlatforms = new Set<PlatformName>([
+        'eBay',
+        'Depop',
+        'Poshmark',
+        'Mercari',
+        'Grailed',
+        'PriceCharting',
+      ]);
+      const platform: PlatformName = allowedPlatforms.has(body.platform) ? body.platform : 'eBay';
+
+      const rackPrice =
+        Number.isFinite(Number(body.rackPrice)) && Number(body.rackPrice) >= 0
+          ? Number(body.rackPrice)
+          : 15;
+
+      const extraImages: string[] = Array.isArray(body.extraImages)
+        ? body.extraImages
+            .filter((img: unknown): img is string => typeof img === 'string' && Boolean(parseDataUrl(img)))
+            .slice(0, 4)
+        : [];
+
+      const result = await runHybridVisualMatch({
+        croppedImage,
+        extraImages,
+        categoryHint,
+        queryHint: typeof body.queryHint === 'string' ? body.queryHint.slice(0, 140) : '',
+        ocrText: typeof body.ocrText === 'string' ? body.ocrText.slice(0, 320) : '',
+        detectedRn: typeof body.detectedRn === 'string' ? body.detectedRn.slice(0, 24) : '',
+        noTag: Boolean(body.noTag),
+        rackPrice,
+        platform,
+      });
+
+      return res.status(200).json({ ok: true, result });
+    } catch (err: unknown) {
+      console.error('[/api/visual-match error]', err);
+      return res.status(500).json({
+        error: err instanceof Error ? err.message : 'Visual photo matching failed.',
+      });
+    }
+  });
+
+  // Multi-Category Exact Match Refinement route (Poshmark + PriceCharting + eBay public comps)
+  app.post('/api/refine-comps', async (req, res) => {
+    try {
+      const body = req.body ?? {};
+      const query = typeof body.query === 'string' ? body.query.trim().slice(0, 140) : '';
+      if (!query) {
+        return res.status(400).json({ error: 'Search query is required to refine comps.' });
+      }
+      const allowedHints = new Set<ThriftCategoryHint>([
+        'auto',
+        'apparel',
+        'shoes_bags',
+        'games_tech',
+        'glass_antiques',
+      ]);
+      const categoryHint: ThriftCategoryHint = allowedHints.has(body.categoryHint)
+        ? body.categoryHint
+        : 'auto';
+
+      const data = await refineCompsForExactMatch({
+        query,
+        category: typeof body.category === 'string' ? body.category.slice(0, 48) : 'Apparel',
+        categoryHint,
+      });
+
+      return res.status(200).json({
+        ok: true,
+        ...data,
+        deepLinks: data.deepLinks || buildRichDeepLinks(query),
+      });
+    } catch (err: unknown) {
+      console.error('[/api/refine-comps error]', err);
+      return res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to refine live comps.',
+      });
+    }
+  });
+
+  // Free Open-Source Visual Lens route (Zero API Key — 3-pass OpenAI CLIP on server so iPhone Safari never hits WASM limits)
+  app.post('/api/lens', async (req, res) => {
+    try {
+      const image = typeof req.body?.image === 'string' ? req.body.image : '';
+      if (!parseDataUrl(image)) {
+        return res.status(400).json({ error: 'Valid base64 image data URL is required.' });
+      }
+      const analysis = await analyzePhotoWithServerClip(image);
+      return res.status(200).json({
+        ok: true,
+        ...analysis,
+      });
+    } catch (err: unknown) {
+      console.error('[/api/lens error]', err);
+      return res.status(500).json({
+        error: err instanceof Error ? err.message : 'Free visual lens analysis failed.',
+      });
+    }
+  });
+
+  // Free Barcode / ISBN / UPC Lookup route (Zero API Key — Open Library + UPCitemdb public trial)
+  app.post('/api/barcode', async (req, res) => {
+    try {
+      const raw = String(req.body?.code || '').replace(/[^0-9Xx]/g, '').trim();
+      if (raw.length < 8 || raw.length > 14) {
+        return res.status(400).json({ error: 'Invalid barcode / UPC / ISBN code.' });
+      }
+
+      const isIsbn = raw.length === 10 || raw.startsWith('978') || raw.startsWith('979');
+      if (isIsbn) {
+        const olRes = await fetch(
+          `https://openlibrary.org/api/books?bibkeys=ISBN:${encodeURIComponent(raw)}&format=json&jscmd=data`,
+          { headers: { 'User-Agent': 'ChezThriftScanner/1.0' } }
+        );
+        if (olRes.ok) {
+          const data = (await olRes.json()) as Record<
+            string,
+            { title?: string; authors?: Array<{ name?: string }>; publishers?: Array<{ name?: string }> }
+          >;
+          const book = data[`ISBN:${raw}`];
+          if (book?.title) {
+            const author = book.authors?.[0]?.name || '';
+            const query = `${book.title} ${author}`.trim();
+            return res.status(200).json({
+              found: true,
+              code: raw,
+              title: book.title,
+              brand: author || book.publishers?.[0]?.name || 'Book / Media',
+              category: 'Collectibles',
+              query,
+            });
+          }
+        }
+      }
+
+      const upcRes = await fetch(
+        `https://api.upcitemdb.com/prod/trial/lookup?upc=${encodeURIComponent(raw)}`,
+        { headers: { Accept: 'application/json', 'User-Agent': 'ChezThriftScanner/1.0' } }
+      );
+      if (upcRes.ok) {
+        const upcData = (await upcRes.json()) as {
+          items?: Array<{ title?: string; brand?: string; category?: string }>;
+        };
+        const item = upcData?.items?.[0];
+        if (item?.title) {
+          const brand = item.brand || '';
+          const query = item.title.toLowerCase().includes(brand.toLowerCase())
+            ? item.title
+            : `${brand} ${item.title}`.trim();
+          return res.status(200).json({
+            found: true,
+            code: raw,
+            title: item.title,
+            brand: brand || 'UPC Match',
+            category: item.category?.split('>')[0]?.trim() || 'Collectibles',
+            query: query.slice(0, 90),
+          });
+        }
+      }
+
+      return res.status(200).json({
+        found: false,
+        code: raw,
+        query: raw,
+      });
+    } catch {
+      return res.status(200).json({
+        found: false,
+        code: String(req.body?.code || ''),
+        query: String(req.body?.code || ''),
+      });
+    }
+  });
+
+  interface PoshmarkRawItem {
+    id?: string;
+    title?: string;
+    brand?: string;
+    size?: string;
+    condition?: string;
+    picture_url?: string;
+    cover_shot?: { url_small?: string; url?: string };
+    price_amount?: { val?: string };
+    inventory?: { status_changed_at?: string };
+  }
+
+  // Helper: extract JSON object from Poshmark embedded catalog state (zero API key, live web sold comps + thumbnails + true total counts)
+  const fetchPoshmarkCatalog = async (
+    query: string,
+    availability: 'sold_out' | 'available'
+  ): Promise<{ items: PoshmarkRawItem[]; total: number }> => {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 6500);
+    const timer = setTimeout(() => controller.abort(), 7000);
     try {
       const url = `https://poshmark.com/search?query=${encodeURIComponent(query)}&availability=${availability}`;
       const resp = await fetch(url, {
@@ -244,11 +497,11 @@ async function startServer() {
           Accept: 'text/html,application/xhtml+xml',
         },
       });
-      if (!resp.ok) return [];
+      if (!resp.ok) return { items: [], total: 0 };
       const html = await resp.text();
       const marker = '"gridData":{"data":[';
       const idx = html.indexOf(marker);
-      if (idx === -1) return [];
+      if (idx === -1) return { items: [], total: 0 };
       const start = idx + '"gridData":'.length;
       let depth = 0;
       let inStr = false;
@@ -280,18 +533,18 @@ async function startServer() {
         }
       }
       const grid = JSON.parse(html.slice(start, end)) as {
-        data?: Array<{
-          id?: string;
-          title?: string;
-          brand?: string;
-          condition?: string;
-          price_amount?: { val?: string };
-          inventory?: { status_changed_at?: string };
-        }>;
+        data?: PoshmarkRawItem[];
+        total_listing_count?: number;
+        more?: { total?: number };
       };
-      return Array.isArray(grid?.data) ? grid.data : [];
+      const items = Array.isArray(grid?.data) ? grid.data : [];
+      const total =
+        Number(grid?.more?.total) ||
+        Number(grid?.total_listing_count) ||
+        items.length;
+      return { items, total };
     } catch {
-      return [];
+      return { items: [], total: 0 };
     } finally {
       clearTimeout(timer);
     }
@@ -325,45 +578,126 @@ async function startServer() {
     return `${Math.round(days / 30)}mo ago`;
   };
 
-  // Free Live Web Comps route (Zero API Key — pulls real sold & active comps from the live web)
+  const STOP_ADJECTIVES = new Set([
+    'vintage',
+    'retro',
+    'pre-owned',
+    'classic',
+    'heavyweight',
+    'modern',
+    'casual',
+    'basic',
+    'charcoal',
+    'forest',
+    'olive',
+    'cream',
+    'burgundy',
+    'tan',
+    'grey',
+    'gray',
+    'brown',
+    'black',
+    'white',
+    'blue',
+    'navy',
+    'red',
+    'green',
+    'tone',
+    'collectible',
+    'genuine',
+  ]);
+
+  const broadenQuery = (q: string): string | null => {
+    const words = q
+      .replace(/[^a-zA-Z0-9\s'-]/g, ' ')
+      .split(/\s+/)
+      .filter(Boolean);
+    const core = words.filter((w) => !STOP_ADJECTIVES.has(w.toLowerCase()));
+    if (core.length >= 2 && core.join(' ').toLowerCase() !== q.toLowerCase()) {
+      return core.slice(0, 3).join(' ');
+    }
+    if (words.length > 2) {
+      return words.slice(0, 2).join(' ');
+    }
+    return null;
+  };
+
+  // Free Live Web Comps route (Zero API Key — pulls real sold & active comps + thumbnails + true STR)
   app.post('/api/web-comps', async (req, res) => {
     try {
-      const { query = '' } = req.body ?? {};
+      const { query = '', fallbackQuery = '' } = req.body ?? {};
       const cleanQuery = typeof query === 'string' ? query.trim().slice(0, 140) : '';
+      const cleanFallback =
+        typeof fallbackQuery === 'string' ? fallbackQuery.trim().slice(0, 140) : '';
+
       if (!cleanQuery) {
         return res.status(400).json({ error: 'Missing search query for live web comps.' });
       }
 
-      const [soldRaw, activeRaw] = await Promise.all([
-        fetchPoshmarkCatalog(cleanQuery, 'sold_out'),
-        fetchPoshmarkCatalog(cleanQuery, 'available'),
+      let activeQuery = cleanQuery;
+      let [soldRes, activeRes] = await Promise.all([
+        fetchPoshmarkCatalog(activeQuery, 'sold_out'),
+        fetchPoshmarkCatalog(activeQuery, 'available'),
       ]);
 
-      const validSold = soldRaw
-        .map((item) => ({
-          id: String(item.id || ''),
-          title: String(item.title || '').trim(),
-          brand: String(item.brand || '').trim(),
-          price: Number(item.price_amount?.val || 0),
-          condition: formatCondition(item.condition),
-          soldAt: item.inventory?.status_changed_at,
-          dateLabel: formatRelativeDate(item.inventory?.status_changed_at),
-        }))
-        .filter((x) => x.id && x.title && Number.isFinite(x.price) && x.price >= 3 && x.price <= 5000);
+      const parseSoldItems = (items: PoshmarkRawItem[]) =>
+        items
+          .map((item) => ({
+            id: String(item.id || ''),
+            title: String(item.title || '').trim(),
+            brand: String(item.brand || '').trim(),
+            size: item.size ? String(item.size).trim() : undefined,
+            imageUrl: item.cover_shot?.url_small || item.cover_shot?.url || item.picture_url || undefined,
+            price: Number(item.price_amount?.val || 0),
+            condition: formatCondition(item.condition),
+            soldAt: item.inventory?.status_changed_at,
+            dateLabel: formatRelativeDate(item.inventory?.status_changed_at),
+          }))
+          .filter(
+            (x) =>
+              x.id &&
+              x.title &&
+              Number.isFinite(x.price) &&
+              x.price >= 3 &&
+              x.price <= 5000
+          );
+
+      let validSold = parseSoldItems(soldRes.items);
+
+      // Progressive query broadening if specific query returns <3 sold comps
+      if (validSold.length < 3) {
+        const retryQuery =
+          (cleanFallback && cleanFallback.toLowerCase() !== activeQuery.toLowerCase()
+            ? cleanFallback
+            : broadenQuery(activeQuery)) || null;
+        if (retryQuery) {
+          const [retrySold, retryActive] = await Promise.all([
+            fetchPoshmarkCatalog(retryQuery, 'sold_out'),
+            fetchPoshmarkCatalog(retryQuery, 'available'),
+          ]);
+          const retryValid = parseSoldItems(retrySold.items);
+          if (retryValid.length > validSold.length) {
+            activeQuery = retryQuery;
+            soldRes = retrySold;
+            activeRes = retryActive;
+            validSold = retryValid;
+          }
+        }
+      }
 
       if (!validSold.length) {
         return res.status(200).json({
           found: false,
-          query: cleanQuery,
+          query: activeQuery,
           soldCount: 0,
-          activeCount: activeRaw.length,
+          activeCount: activeRes.total,
           comps: [],
           webSources: [],
-          deepLinks: buildDeepLinks(cleanQuery),
+          deepLinks: buildDeepLinks(activeQuery),
         });
       }
 
-      // Compute median to automatically flag extreme price outliers
+      // Compute median across all retrieved sold items to flag extreme outliers accurately
       const sortedPrices = validSold.map((c) => c.price).sort((a, b) => a - b);
       const mid = Math.floor(sortedPrices.length / 2);
       const rawMedian =
@@ -371,7 +705,7 @@ async function startServer() {
           ? sortedPrices[mid]
           : (sortedPrices[mid - 1] + sortedPrices[mid]) / 2;
 
-      // Sort oldest-to-newest for chronological price chart plotting
+      // Sort oldest-to-newest for chronological StockX-style price chart plotting
       const top10 = validSold.slice(0, 10).sort((a, b) => {
         const ta = a.soldAt ? new Date(a.soldAt).getTime() : 0;
         const tb = b.soldAt ? new Date(b.soldAt).getTime() : 0;
@@ -390,6 +724,8 @@ async function startServer() {
           shipping: 7.97,
           outlier: isOutlier,
           url: `https://poshmark.com/listing/${c.id}`,
+          imageUrl: c.imageUrl,
+          size: c.size,
         };
       });
 
@@ -402,15 +738,18 @@ async function startServer() {
       const fmvLow = sClean[0];
       const fmvHigh = sClean[sClean.length - 1];
 
-      // Estimate STR from live sold vs active catalog volume (both capped at page size 48)
-      const soldCount = soldRaw.length;
-      const activeCount = Math.max(1, activeRaw.length);
-      const estimatedStr = Math.min(95, Math.max(12, Math.round((soldCount / (soldCount + activeCount)) * 100)));
+      // TRUE Sell-Through Rate from real total sold vs real total active catalog listings
+      const soldCount = Math.max(validSold.length, soldRes.total);
+      const activeCount = Math.max(1, activeRes.total);
+      const estimatedStr = Math.min(
+        96,
+        Math.max(8, Math.round((soldCount / (soldCount + activeCount)) * 100))
+      );
 
       // Detect most common real brand returned by live sold comps
       const brandFreq = new Map<string, number>();
-      for (const item of validSold.slice(0, 12)) {
-        if (item.brand) {
+      for (const item of validSold.slice(0, 14)) {
+        if (item.brand && item.brand.toLowerCase() !== 'none' && item.brand.toLowerCase() !== 'vintage') {
           brandFreq.set(item.brand, (brandFreq.get(item.brand) || 0) + 1);
         }
       }
@@ -430,7 +769,7 @@ async function startServer() {
 
       return res.status(200).json({
         found: true,
-        query: cleanQuery,
+        query: activeQuery,
         topBrand,
         fmvLow,
         fmvMedian,
@@ -440,7 +779,7 @@ async function startServer() {
         estimatedStr,
         comps,
         webSources,
-        deepLinks: buildDeepLinks(cleanQuery),
+        deepLinks: buildDeepLinks(activeQuery),
       });
     } catch (err: unknown) {
       return res.status(500).json({
@@ -451,6 +790,33 @@ async function startServer() {
 
   app.post('/api/comps', async (req, res) => {
     try {
+      // Optional owner-only lock so public visitors cannot burn through your Gemini quota
+      const ownerPasscode = process.env.OWNER_PASSCODE;
+      if (ownerPasscode) {
+        const supplied = String(req.headers['x-owner-passcode'] || '');
+        if (supplied !== ownerPasscode) {
+          return res.status(403).json({
+            error: 'Gemini Vision is locked to the site owner. Use the free On-Device Lens + Live Web mode instead.',
+            code: 'OWNER_LOCKED',
+          });
+        }
+      }
+
+      // Per-IP daily scan quota guard
+      const clientIp =
+        String(req.headers['x-forwarded-for'] || '')
+          .split(',')[0]
+          .trim() ||
+        req.socket.remoteAddress ||
+        'unknown';
+      const quota = checkIpRateLimit(clientIp);
+      if (!quota.allowed) {
+        return res.status(429).json({
+          error: `Daily Gemini Vision cap reached (${GEMINI_DAILY_LIMIT}/day). Continuing with free On-Device Lens + Live Web Comps.`,
+          code: 'RATE_LIMITED',
+        });
+      }
+
       const {
         photos = {},
         noTag = false,
@@ -476,7 +842,7 @@ async function startServer() {
       const ai = getGeminiClient();
       if (!ai) {
         return res.status(503).json({
-          error: 'Server Gemini API key is not configured yet. Add GEMINI_API_KEY in Settings > Secrets for live Google-Lens-style visual + web search.',
+          error: 'Server Gemini API key is not configured.',
           code: 'MISSING_API_KEY',
         });
       }

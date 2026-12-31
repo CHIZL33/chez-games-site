@@ -8,6 +8,9 @@ export function buildMarketplaceDeepLinks(query: string): DeepLinks {
     poshmark: `https://poshmark.com/search?query=${q}&availability=sold_out`,
     mercari: `https://www.mercari.com/search/?keyword=${q}&itemStatuses=2`,
     grailed: `https://www.grailed.com/shop?search=${q}`,
+    priceCharting: `https://www.pricecharting.com/search-products?q=${q}&type=prices`,
+    worthPoint: `https://www.worthpoint.com/inventory/search?query=${q}`,
+    googleLens: `https://www.google.com/search?tbm=isch&q=${q}`,
   };
 }
 

@@ -19,9 +19,11 @@ interface SoldCompsGridProps {
 
 const MARKETPLACES: Array<'All' | PlatformName> = [
   'All',
-  'eBay',
-  'Depop',
   'Poshmark',
+  'ShopGoodwill',
+  'eBay',
+  'PriceCharting',
+  'Depop',
   'Mercari',
   'Grailed',
 ];
@@ -47,11 +49,24 @@ export const SoldCompsGrid: React.FC<SoldCompsGridProps> = ({
   });
 
   const deepLinkCards = [
-    { label: 'eBay Sold', detail: 'LH_Sold=1 · Completed', url: deepLinks.ebaySold },
-    { label: 'Depop', detail: 'Live & vintage comps', url: deepLinks.depop },
-    { label: 'Poshmark', detail: 'Sold-out filter', url: deepLinks.poshmark },
+    { label: 'eBay Sold', detail: 'LH_Sold=1 · All Cats', url: deepLinks.ebaySold },
+    { label: 'Poshmark', detail: 'Sold apparel & home', url: deepLinks.poshmark },
+    {
+      label: 'PriceCharting',
+      detail: 'Games & CIB tiers',
+      url:
+        deepLinks.priceCharting ||
+        `https://www.pricecharting.com/search-products?q=${encodeURIComponent(title)}&type=prices`,
+    },
+    {
+      label: 'WorthPoint',
+      detail: 'Antiques & Pyrex',
+      url:
+        deepLinks.worthPoint ||
+        `https://www.worthpoint.com/inventory/search?query=${encodeURIComponent(title)}`,
+    },
     { label: 'Mercari', detail: 'Sold listings', url: deepLinks.mercari },
-    { label: 'Grailed', detail: 'Menswear & archival', url: deepLinks.grailed },
+    { label: 'Depop', detail: 'Vintage & streetwear', url: deepLinks.depop },
   ];
 
   return (
@@ -60,7 +75,7 @@ export const SoldCompsGrid: React.FC<SoldCompsGridProps> = ({
       <div className="bg-white border border-[#E5E2D9] rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
         <div className="min-w-0">
           <p className="text-xs font-medium text-[#5F5D57]">
-            Sold Comps Collective · {isLiveVision ? 'Gemini Vision Benchmarks' : 'Sample Comps Dataset'}
+            Sold Comps Collective · {isLiveVision ? 'Live Web Sold Comps' : 'Sample Comps Dataset'}
           </p>
           <h2 className="font-serif text-2xl sm:text-3xl text-[#111111] leading-tight mt-0.5 truncate">
             {title}
@@ -107,7 +122,7 @@ export const SoldCompsGrid: React.FC<SoldCompsGridProps> = ({
           })}
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
           {deepLinkCards.map((link) => (
             <a
               key={link.label}
@@ -195,33 +210,62 @@ export const SoldCompsGrid: React.FC<SoldCompsGridProps> = ({
                     : 'bg-white border-[#E5E2D9]'
                 }`}
               >
-                <div>
-                  <div className="flex items-center justify-between gap-2 text-xs text-[#5F5D57]">
-                    <span className="truncate">
-                      <strong className="font-semibold text-[#111111]">{comp.platform}</strong>
-                      {' · '}
-                      {comp.condition}
-                      {comp.outlier ? ' · Outlier / Flawed' : ''}
-                    </span>
-                    <span className="font-mono text-[11px] shrink-0 tabular-nums">
-                      {comp.dateLabel}
-                    </span>
-                  </div>
-                  {comp.url ? (
+                <div className="flex items-start gap-3">
+                  {comp.imageUrl && (
                     <a
-                      href={comp.url}
+                      href={comp.url || '#'}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="group inline-flex items-start gap-1.5 text-sm font-semibold text-[#111111] hover:text-[#B84A27] leading-snug mt-1.5 transition-colors"
+                      className="w-20 h-20 rounded-xl overflow-hidden border border-[#E5E2D9] bg-[#F6F5F1] shrink-0"
                     >
-                      <span>{comp.title}</span>
-                      <ExternalLink className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[#5F5D57] group-hover:text-[#B84A27]" />
+                      <img
+                        src={comp.imageUrl}
+                        alt={comp.title}
+                        loading="lazy"
+                        referrerPolicy="no-referrer"
+                        onError={(e) => {
+                          (e.currentTarget.parentElement as HTMLElement).style.display = 'none';
+                        }}
+                        className="w-full h-full object-cover"
+                      />
                     </a>
-                  ) : (
-                    <h4 className="text-sm font-semibold text-[#111111] leading-snug mt-1.5">
-                      {comp.title}
-                    </h4>
                   )}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2 text-xs text-[#5F5D57]">
+                      <span className="truncate">
+                        <strong className="font-semibold text-[#111111]">{comp.platform}</strong>
+                        {' · '}
+                        {comp.condition}
+                        {comp.size ? ` · Sz ${comp.size}` : ''}
+                        {comp.outlier ? ' · Outlier' : ''}
+                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {typeof comp.visualSimilarity === 'number' && comp.visualSimilarity > 0 && (
+                          <span className="px-1.5 py-0.5 rounded bg-[#ECF7F1] text-[#146C43] border border-[#B7E1CA] font-mono text-[10px] font-bold tabular-nums">
+                            {comp.visualSimilarity}% vis
+                          </span>
+                        )}
+                        <span className="font-mono text-[11px] tabular-nums">
+                          {comp.dateLabel}
+                        </span>
+                      </div>
+                    </div>
+                    {comp.url ? (
+                      <a
+                        href={comp.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="group inline-flex items-start gap-1.5 text-sm font-semibold text-[#111111] hover:text-[#B84A27] leading-snug mt-1.5 transition-colors line-clamp-2"
+                      >
+                        <span>{comp.title}</span>
+                        <ExternalLink className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[#5F5D57] group-hover:text-[#B84A27]" />
+                      </a>
+                    ) : (
+                      <h4 className="text-sm font-semibold text-[#111111] leading-snug mt-1.5">
+                        {comp.title}
+                      </h4>
+                    )}
+                  </div>
                 </div>
 
                 <div className="pt-3 border-t border-[#E5E2D9]/80 flex items-baseline justify-between gap-2 font-mono tabular-nums">
