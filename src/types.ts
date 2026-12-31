@@ -4,12 +4,19 @@ export type VerdictType = 'BUY' | 'MAYBE' | 'PASS';
 
 export type VaultStatus = 'Watching' | 'Bought' | 'Listed' | 'Sold';
 
+export type ScanEngineMode = 'auto' | 'free-local';
+
 export interface DeepLinks {
   ebaySold: string;
   depop: string;
   poshmark: string;
   mercari: string;
   grailed: string;
+}
+
+export interface WebSource {
+  title: string;
+  url: string;
 }
 
 export interface SoldComp {
@@ -21,11 +28,17 @@ export interface SoldComp {
   price: number;
   shipping: number;
   outlier: boolean;
+  url?: string;
 }
 
 export interface ScanResult {
   id: string;
-  source: 'gemini-vision' | 'sample-dataset' | 'offline-fallback';
+  source:
+    | 'gemini-vision'
+    | 'on-device-lens-web'
+    | 'free-local-ocr'
+    | 'sample-dataset'
+    | 'offline-fallback';
   brand: string;
   title: string;
   modelEra: string;
@@ -46,9 +59,14 @@ export interface ScanResult {
   resaleScore: number;
   soldComps: SoldComp[];
   deepLinks: DeepLinks;
+  webSources?: WebSource[];
+  visualDetections?: string[];
   disclaimer: string;
   defaultRack?: number;
   shortLabel?: string;
+  ocrExcerpt?: string;
+  detectedColor?: string;
+  detectedRn?: string;
 }
 
 export interface PhotoSlots {

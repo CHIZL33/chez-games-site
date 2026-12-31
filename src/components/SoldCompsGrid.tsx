@@ -207,9 +207,21 @@ export const SoldCompsGrid: React.FC<SoldCompsGridProps> = ({
                       {comp.dateLabel}
                     </span>
                   </div>
-                  <h4 className="text-sm font-semibold text-[#111111] leading-snug mt-1.5">
-                    {comp.title}
-                  </h4>
+                  {comp.url ? (
+                    <a
+                      href={comp.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="group inline-flex items-start gap-1.5 text-sm font-semibold text-[#111111] hover:text-[#B84A27] leading-snug mt-1.5 transition-colors"
+                    >
+                      <span>{comp.title}</span>
+                      <ExternalLink className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[#5F5D57] group-hover:text-[#B84A27]" />
+                    </a>
+                  ) : (
+                    <h4 className="text-sm font-semibold text-[#111111] leading-snug mt-1.5">
+                      {comp.title}
+                    </h4>
+                  )}
                 </div>
 
                 <div className="pt-3 border-t border-[#E5E2D9]/80 flex items-baseline justify-between gap-2 font-mono tabular-nums">

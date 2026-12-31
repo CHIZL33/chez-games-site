@@ -11,9 +11,8 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
 
-// Shared server-side Gemini client (never exposed to browser)
 const getGeminiClient = () => {
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = process.env.GEMINI_API_KEY || process.env.API_KEY;
   if (!apiKey) return null;
   return new GoogleGenAI({
     apiKey,
@@ -27,6 +26,11 @@ interface DeepLinks {
   poshmark: string;
   mercari: string;
   grailed: string;
+}
+
+interface WebSource {
+  title: string;
+  url: string;
 }
 
 function buildDeepLinks(query: string): DeepLinks {
@@ -66,18 +70,63 @@ function parseDataUrl(input: unknown): ParsedImage | null {
   };
 }
 
+function extractJsonObject(raw: string): Record<string, unknown> {
+  const trimmed = raw.trim();
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+    if (fenced) return JSON.parse(fenced[1].trim());
+    const start = trimmed.indexOf('{');
+    const end = trimmed.lastIndexOf('}');
+    if (start !== -1 && end > start) {
+      return JSON.parse(trimmed.slice(start, end + 1));
+    }
+    throw new Error('Could not parse structured appraisal JSON from Gemini Vision response.');
+  }
+}
+
+function extractWebSources(interaction: { steps?: unknown[] }): WebSource[] {
+  const byUrl = new Map<string, WebSource>();
+  const steps = Array.isArray(interaction?.steps) ? interaction.steps : [];
+  for (const rawStep of steps) {
+    const step = rawStep as {
+      type?: string;
+      content?: Array<{
+        type?: string;
+        annotations?: Array<{ type?: string; url?: string; title?: string }>;
+      }>;
+    };
+    if (step?.type === 'model_output' && Array.isArray(step.content)) {
+      for (const block of step.content) {
+        if (block?.type === 'text' && Array.isArray(block.annotations)) {
+          for (const ann of block.annotations) {
+            if (ann?.type === 'url_citation' && ann.url && !byUrl.has(ann.url)) {
+              byUrl.set(ann.url, {
+                url: ann.url,
+                title: ann.title || new URL(ann.url).hostname.replace(/^www\./, ''),
+              });
+            }
+          }
+        }
+      }
+    }
+  }
+  return Array.from(byUrl.values()).slice(0, 6);
+}
+
 const COMPS_RESPONSE_SCHEMA = {
   type: 'object',
   properties: {
-    brand: { type: 'string', description: 'Identified brand name or "Unbranded / Vintage".' },
-    title: { type: 'string', description: 'Concise, accurate resale listing title.' },
+    brand: { type: 'string', description: 'Exact brand identified visually or "Unbranded / Vintage".' },
+    title: { type: 'string', description: 'Concise, exact resale listing title (Brand + Model + Colorway/Era).' },
     modelEra: {
       type: 'string',
-      description: 'Exact model code, silhouette, and estimated era (e.g., "J97 Moss Blanket-Lined · Late 1990s").',
+      description: 'Exact model code, colorway, silhouette, and estimated era.',
     },
     material: {
       type: 'string',
-      description: 'Primary fabric, shell, metal, or construction material observed.',
+      description: 'Primary fabric, leather, metal, or construction material observed.',
     },
     category: {
       type: 'string',
@@ -86,15 +135,15 @@ const COMPS_RESPONSE_SCHEMA = {
     authenticityRedFlags: {
       type: 'array',
       items: { type: 'string' },
-      description: '3 to 5 concrete authenticity red flags and physical field checkpoints tailored to the item and whether tags are missing.',
+      description: '3 to 5 concrete authenticity red flags and physical field checkpoints tailored to the item.',
     },
     searchQueries: {
       type: 'array',
       items: { type: 'string' },
       description: 'Exactly 3 marketplace search queries ordered from most exact to broadest.',
     },
-    fmvLow: { type: 'number', description: 'Conservative low fair market value in USD.' },
-    fmvMedian: { type: 'number', description: 'Expected median sold fair market value in USD.' },
+    fmvLow: { type: 'number', description: 'Conservative low fair market value in USD grounded in web comps.' },
+    fmvMedian: { type: 'number', description: 'Expected median sold fair market value in USD grounded in web comps.' },
     fmvHigh: { type: 'number', description: 'High-end fair market value in USD for clean condition.' },
     estimatedStr: {
       type: 'number',
@@ -115,7 +164,7 @@ const COMPS_RESPONSE_SCHEMA = {
     },
     verdictReasoning: {
       type: 'string',
-      description: '1 to 2 concise sentences explaining why this item is a BUY, MAYBE, or PASS.',
+      description: '1 to 2 concise sentences explaining why this item is a BUY, MAYBE, or PASS based on live web comps.',
     },
     resaleScore: {
       type: 'integer',
@@ -123,7 +172,7 @@ const COMPS_RESPONSE_SCHEMA = {
     },
     soldComps: {
       type: 'array',
-      description: '6 realistic comparable sold price benchmarks across eBay, Depop, Poshmark, Mercari, and Grailed (include 1 damaged/flawed outlier marked outlier: true).',
+      description: '6 realistic comparable sold price benchmarks grounded in web search across eBay, Depop, Poshmark, Mercari, and Grailed (include 1 flawed outlier marked outlier: true).',
       items: {
         type: 'object',
         properties: {
@@ -133,7 +182,7 @@ const COMPS_RESPONSE_SCHEMA = {
           },
           title: { type: 'string' },
           condition: { type: 'string' },
-          dateLabel: { type: 'string', description: 'Relative or short date like "3d ago", "1w ago", "18d ago".' },
+          dateLabel: { type: 'string' },
           price: { type: 'number' },
           shipping: { type: 'number' },
           outlier: { type: 'boolean' },
@@ -174,9 +223,230 @@ async function startServer() {
   app.get('/api/health', (_req, res) => {
     res.json({
       ok: true,
-      visionConfigured: Boolean(process.env.GEMINI_API_KEY),
+      visionConfigured: Boolean(process.env.GEMINI_API_KEY || process.env.API_KEY),
+      webGrounding: true,
+      liveFreeWebComps: true,
       timestamp: new Date().toISOString(),
     });
+  });
+
+  // Helper: extract JSON object from Poshmark embedded catalog state (zero API key, live web sold comps)
+  const fetchPoshmarkCatalog = async (query: string, availability: 'sold_out' | 'available') => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6500);
+    try {
+      const url = `https://poshmark.com/search?query=${encodeURIComponent(query)}&availability=${availability}`;
+      const resp = await fetch(url, {
+        signal: controller.signal,
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+          Accept: 'text/html,application/xhtml+xml',
+        },
+      });
+      if (!resp.ok) return [];
+      const html = await resp.text();
+      const marker = '"gridData":{"data":[';
+      const idx = html.indexOf(marker);
+      if (idx === -1) return [];
+      const start = idx + '"gridData":'.length;
+      let depth = 0;
+      let inStr = false;
+      let esc = false;
+      let end = start;
+      for (let i = start; i < html.length; i++) {
+        const ch = html[i];
+        if (esc) {
+          esc = false;
+          continue;
+        }
+        if (ch === '\\') {
+          esc = true;
+          continue;
+        }
+        if (ch === '"') {
+          inStr = !inStr;
+          continue;
+        }
+        if (!inStr) {
+          if (ch === '{') depth++;
+          else if (ch === '}') {
+            depth--;
+            if (depth === 0) {
+              end = i + 1;
+              break;
+            }
+          }
+        }
+      }
+      const grid = JSON.parse(html.slice(start, end)) as {
+        data?: Array<{
+          id?: string;
+          title?: string;
+          brand?: string;
+          condition?: string;
+          price_amount?: { val?: string };
+          inventory?: { status_changed_at?: string };
+        }>;
+      };
+      return Array.isArray(grid?.data) ? grid.data : [];
+    } catch {
+      return [];
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const formatCondition = (code?: string): string => {
+    switch (code) {
+      case 'nwt':
+        return 'New With Tags';
+      case 'nwot':
+        return 'New Without Tags';
+      case 'uln':
+        return 'Like New';
+      case 'ug':
+        return 'Pre-Owned Good';
+      case 'uf':
+        return 'Pre-Owned Fair';
+      default:
+        return 'Pre-Owned';
+    }
+  };
+
+  const formatRelativeDate = (iso?: string): string => {
+    if (!iso) return 'Recent';
+    const ms = Date.now() - new Date(iso).getTime();
+    if (!Number.isFinite(ms) || ms < 0) return 'Recent';
+    const days = Math.max(1, Math.round(ms / (1000 * 60 * 60 * 24)));
+    if (days < 14) return `${days}d ago`;
+    const weeks = Math.round(days / 7);
+    if (weeks < 9) return `${weeks}w ago`;
+    return `${Math.round(days / 30)}mo ago`;
+  };
+
+  // Free Live Web Comps route (Zero API Key — pulls real sold & active comps from the live web)
+  app.post('/api/web-comps', async (req, res) => {
+    try {
+      const { query = '' } = req.body ?? {};
+      const cleanQuery = typeof query === 'string' ? query.trim().slice(0, 140) : '';
+      if (!cleanQuery) {
+        return res.status(400).json({ error: 'Missing search query for live web comps.' });
+      }
+
+      const [soldRaw, activeRaw] = await Promise.all([
+        fetchPoshmarkCatalog(cleanQuery, 'sold_out'),
+        fetchPoshmarkCatalog(cleanQuery, 'available'),
+      ]);
+
+      const validSold = soldRaw
+        .map((item) => ({
+          id: String(item.id || ''),
+          title: String(item.title || '').trim(),
+          brand: String(item.brand || '').trim(),
+          price: Number(item.price_amount?.val || 0),
+          condition: formatCondition(item.condition),
+          soldAt: item.inventory?.status_changed_at,
+          dateLabel: formatRelativeDate(item.inventory?.status_changed_at),
+        }))
+        .filter((x) => x.id && x.title && Number.isFinite(x.price) && x.price >= 3 && x.price <= 5000);
+
+      if (!validSold.length) {
+        return res.status(200).json({
+          found: false,
+          query: cleanQuery,
+          soldCount: 0,
+          activeCount: activeRaw.length,
+          comps: [],
+          webSources: [],
+          deepLinks: buildDeepLinks(cleanQuery),
+        });
+      }
+
+      // Compute median to automatically flag extreme price outliers
+      const sortedPrices = validSold.map((c) => c.price).sort((a, b) => a - b);
+      const mid = Math.floor(sortedPrices.length / 2);
+      const rawMedian =
+        sortedPrices.length % 2 !== 0
+          ? sortedPrices[mid]
+          : (sortedPrices[mid - 1] + sortedPrices[mid]) / 2;
+
+      // Sort oldest-to-newest for chronological price chart plotting
+      const top10 = validSold.slice(0, 10).sort((a, b) => {
+        const ta = a.soldAt ? new Date(a.soldAt).getTime() : 0;
+        const tb = b.soldAt ? new Date(b.soldAt).getTime() : 0;
+        return ta - tb;
+      });
+
+      const comps = top10.map((c) => {
+        const isOutlier = c.price < rawMedian * 0.42 || c.price > rawMedian * 2.35;
+        return {
+          id: `live-posh-${c.id}`,
+          platform: 'Poshmark' as const,
+          title: c.title,
+          condition: c.condition,
+          dateLabel: c.dateLabel,
+          price: c.price,
+          shipping: 7.97,
+          outlier: isOutlier,
+          url: `https://poshmark.com/listing/${c.id}`,
+        };
+      });
+
+      const cleanPrices = comps.filter((c) => !c.outlier).map((c) => c.price);
+      const usePrices = cleanPrices.length ? cleanPrices : comps.map((c) => c.price);
+      const sClean = [...usePrices].sort((a, b) => a - b);
+      const cMid = Math.floor(sClean.length / 2);
+      const fmvMedian =
+        sClean.length % 2 !== 0 ? sClean[cMid] : (sClean[cMid - 1] + sClean[cMid]) / 2;
+      const fmvLow = sClean[0];
+      const fmvHigh = sClean[sClean.length - 1];
+
+      // Estimate STR from live sold vs active catalog volume (both capped at page size 48)
+      const soldCount = soldRaw.length;
+      const activeCount = Math.max(1, activeRaw.length);
+      const estimatedStr = Math.min(95, Math.max(12, Math.round((soldCount / (soldCount + activeCount)) * 100)));
+
+      // Detect most common real brand returned by live sold comps
+      const brandFreq = new Map<string, number>();
+      for (const item of validSold.slice(0, 12)) {
+        if (item.brand) {
+          brandFreq.set(item.brand, (brandFreq.get(item.brand) || 0) + 1);
+        }
+      }
+      let topBrand = '';
+      let maxB = 0;
+      for (const [b, cnt] of brandFreq.entries()) {
+        if (cnt > maxB) {
+          maxB = cnt;
+          topBrand = b;
+        }
+      }
+
+      const webSources: WebSource[] = comps.slice(-6).reverse().map((c) => ({
+        title: `${c.title} — Sold $${c.price.toFixed(0)} (Poshmark)`,
+        url: c.url,
+      }));
+
+      return res.status(200).json({
+        found: true,
+        query: cleanQuery,
+        topBrand,
+        fmvLow,
+        fmvMedian,
+        fmvHigh,
+        soldCount,
+        activeCount,
+        estimatedStr,
+        comps,
+        webSources,
+        deepLinks: buildDeepLinks(cleanQuery),
+      });
+    } catch (err: unknown) {
+      return res.status(500).json({
+        error: err instanceof Error ? err.message : 'Live web comps lookup failed.',
+      });
+    }
   });
 
   app.post('/api/comps', async (req, res) => {
@@ -199,14 +469,14 @@ async function startServer() {
 
       if (!hasPhotos && !cleanQuery) {
         return res.status(400).json({
-          error: 'Upload at least one photo (Front, Tag, or Hardware) or provide an item query.',
+          error: 'Snap or upload at least one photo, or enter an item note to scan.',
         });
       }
 
       const ai = getGeminiClient();
       if (!ai) {
         return res.status(503).json({
-          error: 'Gemini API key is not configured on the server. Add GEMINI_API_KEY in Settings > Secrets.',
+          error: 'Server Gemini API key is not configured yet. Add GEMINI_API_KEY in Settings > Secrets for live Google-Lens-style visual + web search.',
           code: 'MISSING_API_KEY',
         });
       }
@@ -217,7 +487,7 @@ async function startServer() {
       > = [];
 
       if (frontImg) {
-        inputBlocks.push({ type: 'text', text: 'Photo 1 — Front / Full Item view:' });
+        inputBlocks.push({ type: 'text', text: 'Photo 1 — Front / Main Visual Subject:' });
         inputBlocks.push({ type: 'image', mime_type: frontImg.mime_type, data: frontImg.data });
       }
       if (tagImg) {
@@ -225,44 +495,64 @@ async function startServer() {
         inputBlocks.push({ type: 'image', mime_type: tagImg.mime_type, data: tagImg.data });
       }
       if (detailImg) {
-        inputBlocks.push({ type: 'text', text: 'Photo 3 — Hardware, stitching, zipper, or flaw close-up:' });
+        inputBlocks.push({ type: 'text', text: 'Photo 3 — Hardware, stitching, sole, or flaw close-up:' });
         inputBlocks.push({ type: 'image', mime_type: detailImg.mime_type, data: detailImg.data });
       }
 
       const promptLines = [
-        'Analyze this secondhand/thrift item for resale valuation and authentication.',
-        `No Tag / Missing Label flag: ${noTag ? 'TRUE (neck/brand/care tag is missing or cut out — penalize confidence, highlight tagless authentication checks, and warn about resale discount)' : 'FALSE'}.`,
-        `Store Rack Price: $${numericRack.toFixed(2)} USD.`,
-        `Target Primary Marketplace: ${typeof platform === 'string' ? platform : 'eBay'}.`,
+        'Act like Google Lens for thrifting & resale appraisal:',
+        '1. Visually identify the EXACT item in the photo(s): brand, model name/code, colorway, material, and era (even without visible tags).',
+        '2. Use Google Search to check LIVE current resale & sold prices on eBay, Depop, Poshmark, Mercari, Grailed, or PriceCharting for this exact item.',
+        `No Tag / Missing Label flag: ${noTag ? 'TRUE (apply tagless discount & add tagless authentication checks)' : 'FALSE'}.`,
+        `Store Rack Price: $${numericRack.toFixed(2)} USD. Target Marketplace: ${typeof platform === 'string' ? platform : 'eBay'}.`,
       ];
 
       if (cleanQuery) {
-        promptLines.push(`User item note / search hint: "${cleanQuery}".`);
+        promptLines.push(`User item note: "${cleanQuery}".`);
       }
 
       promptLines.push(
-        'Provide realistic, conservative resale numbers based on current secondhand market knowledge.',
         'If Sell-Through Rate (STR) is below 40%, favor PASS or MAYBE unless rack price is exceptionally low.',
-        'Return strictly valid JSON matching the requested schema.'
+        'Return strictly valid JSON with keys: brand, title, modelEra, material, category, authenticityRedFlags, searchQueries (3 strings), fmvLow, fmvMedian, fmvHigh, estimatedStr, estimatedSoldCount, estimatedActiveCount, verdict ("BUY"|"MAYBE"|"PASS"), verdictReasoning, resaleScore, soldComps.'
       );
 
       inputBlocks.push({ type: 'text', text: promptLines.join('\n') });
 
-      const interaction = await ai.interactions.create({
-        model: 'gemini-helium',
-        system_instruction:
-          'You are a veteran vintage and secondhand resale appraiser (workwear, streetwear, archival techwear, retro video games, vintage electronics, footwear, and collectibles). You give sharp, conservative, realistic Fair Market Value estimates, honest Sell-Through Rates (STR), specific stitching/hardware/tag authenticity red flags, and crisp marketplace search queries. Never inflate values or hallucinate certainty when tags are missing.',
-        input: inputBlocks,
-        store: false,
-        generation_config: {
-          thinking_level: 'low',
-        },
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-          schema: COMPS_RESPONSE_SCHEMA,
-        },
-      });
+      const systemInstruction =
+        'You are an expert Google-Lens-style visual resale appraiser for thrifting (vintage apparel, sneakers, workwear, techwear, retro video games, cameras, audio gear, handbags, glassware, and collectibles). First identify the exact item visually from the image, then ground pricing in live Google Search resale comps. Never fabricate certainty when details are obscured.';
+
+      // Use Gemini Vision + Live Google Search Grounding
+      let interaction;
+      try {
+        interaction = await ai.interactions.create({
+          model: 'gemini-helium',
+          system_instruction: systemInstruction,
+          input: inputBlocks,
+          tools: [{ type: 'google_search' }],
+          store: false,
+          generation_config: {
+            thinking_level: 'low',
+          },
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: COMPS_RESPONSE_SCHEMA,
+          },
+        });
+      } catch (firstErr) {
+        // Fallback if tools + response_format cannot be combined on current tier: keep live google_search grounding!
+        console.warn('[/api/comps] Retrying Google Search grounded Vision without response_format:', firstErr);
+        interaction = await ai.interactions.create({
+          model: 'gemini-helium',
+          system_instruction: `${systemInstruction} Output ONLY a single raw JSON object (no markdown prose outside JSON).`,
+          input: inputBlocks,
+          tools: [{ type: 'google_search' }],
+          store: false,
+          generation_config: {
+            thinking_level: 'low',
+          },
+        });
+      }
 
       const rawText = interaction.output_text?.trim();
       if (!rawText) {
@@ -272,16 +562,24 @@ async function startServer() {
         });
       }
 
-      const parsed = JSON.parse(rawText);
-      const queries: string[] = Array.isArray(parsed.searchQueries)
-        ? parsed.searchQueries.filter((q: unknown) => typeof q === 'string' && q.trim().length > 0).slice(0, 3)
-        : [];
-      const bestQuery = queries[0] || parsed.title || cleanQuery || 'vintage thrift item';
+      const parsed = extractJsonObject(rawText);
+      const webSources = extractWebSources(interaction as unknown as { steps?: unknown[] });
+
+      const rawQueries = Array.isArray(parsed.searchQueries) ? parsed.searchQueries : [];
+      const queries: string[] = rawQueries
+        .filter((q: unknown): q is string => typeof q === 'string' && q.trim().length > 0)
+        .slice(0, 3);
+      const bestQuery = queries[0] || String(parsed.title || cleanQuery || 'vintage thrift item');
       while (queries.length < 3) {
-        queries.push(queries.length === 1 ? `${parsed.brand || ''} ${parsed.category || ''}`.trim() || bestQuery : bestQuery);
+        queries.push(
+          queries.length === 1
+            ? `${String(parsed.brand || '')} ${String(parsed.category || '')}`.trim() || bestQuery
+            : bestQuery
+        );
       }
 
       const deepLinks = buildDeepLinks(bestQuery);
+      const rawComps = Array.isArray(parsed.soldComps) ? parsed.soldComps : [];
 
       return res.status(200).json({
         source: 'gemini-vision',
@@ -301,28 +599,29 @@ async function startServer() {
         estimatedStr: Math.min(99, Math.max(1, Math.round(Number(parsed.estimatedStr) || 45))),
         estimatedSoldCount: Math.max(1, Math.round(Number(parsed.estimatedSoldCount) || 18)),
         estimatedActiveCount: Math.max(1, Math.round(Number(parsed.estimatedActiveCount) || 22)),
-        verdict: ['BUY', 'MAYBE', 'PASS'].includes(parsed.verdict) ? parsed.verdict : 'MAYBE',
+        verdict: ['BUY', 'MAYBE', 'PASS'].includes(String(parsed.verdict))
+          ? String(parsed.verdict)
+          : 'MAYBE',
         verdictReasoning: String(
-          parsed.verdictReasoning || 'Estimate generated from visual cues; confirm with live sold listings.'
+          parsed.verdictReasoning || 'Visual identification grounded in live web comps; verify before buying.'
         ),
         resaleScore: Math.min(99, Math.max(5, Math.round(Number(parsed.resaleScore) || 60))),
-        soldComps: Array.isArray(parsed.soldComps)
-          ? parsed.soldComps.slice(0, 8).map((c: Record<string, unknown>, idx: number) => ({
-              id: `ai-comp-${idx}`,
-              platform: ['eBay', 'Depop', 'Poshmark', 'Mercari', 'Grailed'].includes(String(c.platform))
-                ? String(c.platform)
-                : 'eBay',
-              title: String(c.title || bestQuery),
-              condition: String(c.condition || 'Pre-Owned'),
-              dateLabel: String(c.dateLabel || `${(idx + 1) * 3}d ago`),
-              price: Math.max(1, Number(c.price) || Number(parsed.fmvMedian) || 30),
-              shipping: Math.max(0, Number(c.shipping) || 7.5),
-              outlier: Boolean(c.outlier),
-            }))
-          : [],
+        soldComps: rawComps.slice(0, 8).map((c: Record<string, unknown>, idx: number) => ({
+          id: `ai-comp-${idx}`,
+          platform: ['eBay', 'Depop', 'Poshmark', 'Mercari', 'Grailed'].includes(String(c.platform))
+            ? String(c.platform)
+            : 'eBay',
+          title: String(c.title || bestQuery),
+          condition: String(c.condition || 'Pre-Owned'),
+          dateLabel: String(c.dateLabel || `${(idx + 1) * 3}d ago`),
+          price: Math.max(1, Number(c.price) || Number(parsed.fmvMedian) || 30),
+          shipping: Math.max(0, Number(c.shipping) || 7.5),
+          outlier: Boolean(c.outlier),
+        })),
         deepLinks,
+        webSources,
         disclaimer:
-          'Needs human verification — AI visual appraisal & market estimates are not authentication guarantees. Verify stitching, RN#/serials, and live sold comps before purchasing.',
+          'Needs human verification — AI visual appraisal and live web comp ranges are estimates, not authentication guarantees. Verify stitching, RN#/serials, and live sold comps before purchasing.',
       });
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Unexpected server error during vision appraisal.';
